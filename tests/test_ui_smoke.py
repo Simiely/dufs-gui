@@ -957,22 +957,36 @@ class UiSmokeTest(unittest.TestCase):
             return [NetIf(f"网卡{i}", f"10.4.240.{i + 1}", 4, "ethernet", True)
                     for i in range(n)]
 
-        five = app_module.dialogs.build_bind_window(self.gui, make(5), [])
-        self.assertEqual(five._binds_rows, 5)
-        self.assertFalse(five._binds_scroll)
-        self.assertEqual(five._binds_size[1], 5 * 32 + 196)
-        self.assertFalse(five.binds_list._scrollable)
+        # 屏幕工作区必须钉死：行数上限是 min(数量, 20, 小屏兜底)，
+        # CI runner 的工作区比开发机矮，20 行会被兜底压成 13 行，
+        # 断言 20 就变成"谁的显示器大谁通过"。这里显式给两种屏高。
+        with mock.patch.object(app_module.dialogs, "work_area_height",
+                               return_value=1080):
+            five = app_module.dialogs.build_bind_window(self.gui, make(5), [])
+            self.assertEqual(five._binds_rows, 5)
+            self.assertFalse(five._binds_scroll)
+            self.assertEqual(five._binds_size[1], 5 * 32 + 196)
+            self.assertFalse(five.binds_list._scrollable)
 
-        twenty = app_module.dialogs.build_bind_window(self.gui, make(20), [])
-        self.assertEqual(twenty._binds_rows, 20)
-        self.assertFalse(twenty._binds_scroll)
-        self.assertEqual(twenty._binds_size[1], 20 * 32 + 196)
-        self.assertFalse(twenty.binds_list._scrollable)
+            twenty = app_module.dialogs.build_bind_window(self.gui, make(20), [])
+            self.assertEqual(twenty._binds_rows, 20)
+            self.assertFalse(twenty._binds_scroll)
+            self.assertEqual(twenty._binds_size[1], 20 * 32 + 196)
+            self.assertFalse(twenty.binds_list._scrollable)
 
-        many = app_module.dialogs.build_bind_window(self.gui, make(21), [])
-        self.assertEqual(many._binds_rows, 20)
-        self.assertTrue(many._binds_scroll)
-        self.assertTrue(many.binds_list._scrollable)
+            many = app_module.dialogs.build_bind_window(self.gui, make(21), [])
+            self.assertEqual(many._binds_rows, 20)
+            self.assertTrue(many._binds_scroll)
+            self.assertTrue(many.binds_list._scrollable)
+
+        # 小屏：数量再多也只放到工作区装得下的行数，其余进滚动
+        with mock.patch.object(app_module.dialogs, "work_area_height",
+                               return_value=700):
+            small = app_module.dialogs.build_bind_window(self.gui, make(20), [])
+            fit = (700 - 80 - 196) // 32          # 700 高的工作区只放得下 13 行
+            self.assertEqual(small._binds_rows, fit)
+            self.assertTrue(small._binds_scroll)
+            self.assertTrue(small.binds_list._scrollable)
         for win in (five, twenty, many):
             win.destroy()
 

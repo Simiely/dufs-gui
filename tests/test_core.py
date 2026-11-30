@@ -500,6 +500,18 @@ class RoundCornerTest(unittest.TestCase):
 class AuthConfigTest(unittest.TestCase):
     """P0-2 访问口令：参数生成、脱敏、非回环默认拒绝。"""
 
+    @classmethod
+    def setUpClass(cls):
+        # 断言"校验无错误"的用例必须给真实存在的共享目录。
+        # 不能写死 "/tmp"：Windows 上它解析成 <当前盘>:\tmp，开发机恰好有这个目录
+        # 所以本地全绿，CI 上没有，于是"目录不存在"混进错误列表把断言顶掉。
+        cls._share_tmp = tempfile.TemporaryDirectory(prefix="dufsgui-share-")
+        cls.share = cls._share_tmp.name
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._share_tmp.cleanup()
+
     def test_args_include_auth_and_command_line_redacts(self):
         cfg = ServerConfig(share_path="/tmp", auth_user="alice",
                            auth_pass="s3cret:with:colon")
@@ -544,7 +556,7 @@ class AuthConfigTest(unittest.TestCase):
 
     def test_non_loopback_without_auth_is_allowed(self):
         """匿名共享是允许的：不报错、不产生运行时提示，参数里也没有 -a。"""
-        cfg = ServerConfig(share_path="/tmp", bind="0.0.0.0")
+        cfg = ServerConfig(share_path=self.share, bind="0.0.0.0")
         self.assertEqual(cfg.validate(), [])
         self.assertNotIn("-a", cfg.to_args())
         plan = build_launch_plan(cfg, diagnose_skin=False)
@@ -565,7 +577,7 @@ class AuthConfigTest(unittest.TestCase):
     def test_unknown_hostname_is_treated_as_non_loopback(self):
         """无法解析的主机名仍算非回环；但它不再阻塞匿名共享。"""
         self.assertFalse(is_loopback_bind("intranet-host"))
-        cfg = ServerConfig(share_path="/tmp", bind="intranet-host")
+        cfg = ServerConfig(share_path=self.share, bind="intranet-host")
         self.assertEqual(cfg.validate(), [])
         self.assertEqual(cfg.check_host(), "intranet-host")
 
