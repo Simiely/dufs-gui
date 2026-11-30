@@ -75,7 +75,8 @@ build.bat              :: 打正式单文件 exe（dist\DufsGui-v<版本>.exe）
 build_debug.bat        :: 诊断版：环境体检 + 控制台 + 抓输出
 run_debug.bat          :: 只运行已有 exe 并抓取全部输出
 python main.py         :: 源码直接跑
-python -m unittest discover -s tests   :: 跑全部测试
+python -m unittest discover -s tests   :: 跑全部测试（桩环境，无 tkinter 也能跑）
+python tools/gui_smoke.py              :: 真机自检（需 tkinter；--shots DIR 顺便截图，需 Pillow）
 ```
 
 文档检查（与 CI 同一套）：

@@ -56,6 +56,9 @@ tests/             标准库 unittest；tk_stub.py 提供无 tkinter 环境下�
 
 - 本地：`python -m unittest discover -s tests`，测试数量以输出为准；
   jsdom 皮肤 E2E 在缺依赖时自动跳过
+- 真机自检：`python tools/gui_smoke.py`（需要带 tkinter 的解释器；`--shots DIR` 顺便截图，需 Pillow）——覆盖桩测不了的三类：
+  真实几何（卡片高度必须 ≥ 内容请求高度，动态增删行后要能缩回）、真实进程（起 dufs → HTTP 取文件 → 停止后端口释放）、
+  真实交互（网卡弹窗刷新到空态后「确定」必须置灰）。`bin/dufs.exe` 缺失时自动跳过启动相关检查。
 - Windows CI：`.github/workflows/windows-ci.yml`
   - `unittest` job：`windows-latest`，矩阵 Python 3.9 / 3.12，只跑标准库 unittest
   - `build-check` job：Python 3.14，安装 `requirements.txt` 锁定依赖 → 打包 onefile
