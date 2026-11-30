@@ -1,6 +1,6 @@
 # AGENTS.md · dufs-gui 项目规则
 
-> 📌 **文档基线**：2026-11-30（`546bead`）—— 真机视觉回归：卡片裁切、端口占用误报、日志滚动合并（v1.7.1）
+> 📌 **文档基线**：2026-11-30（`de398d1`）—— 真机回归 + 极端场景走查：卡片裁切/回缩、状态行封顶、详情滚动（v1.7.1）
 > 更新文档/代码后请更新此行（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 >
 > 本文件由 `tools/repo-kit/generate.py` 从 [`schema/agents.template.md`](schema/agents.template.md)
