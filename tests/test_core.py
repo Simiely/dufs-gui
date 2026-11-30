@@ -670,6 +670,47 @@ class TclTkReportTest(unittest.TestCase):
         self.assertNotIn("打包运行", report)
 
 
+class CrashLogRotationTest(unittest.TestCase):
+    """W-06：crash.log 不能无限增长——超限轮转成 crash.log.1，只留一份。"""
+
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        patcher = mock.patch.dict(os.environ, {"DUFS_GUI_HOME": home.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.home = Path(home.name)
+        self.log = self.home / "crash.log"
+        self.backup = self.home / "crash.log.1"
+
+    def test_small_log_is_appended_without_rotation(self):
+        crashlog.write_report("第一条", "boom-1")
+        crashlog.write_report("第二条", "boom-2")
+        text = self.log.read_text(encoding="utf-8")
+        self.assertIn("boom-1", text)
+        self.assertIn("boom-2", text)
+        self.assertFalse(self.backup.exists(), "未超限不该轮转")
+
+    def test_oversized_log_rotates_to_backup(self):
+        # 先用旧内容把文件撑到上限之上，再写一条：旧内容应整体挪进 .1
+        self.log.write_text("OLD" * (crashlog.MAX_BYTES // 3 + 10), encoding="utf-8")
+        crashlog.write_report("新一条", "boom-new")
+        self.assertTrue(self.backup.exists(), "超限应轮转出 crash.log.1")
+        self.assertIn("OLD", self.backup.read_text(encoding="utf-8"))
+        current = self.log.read_text(encoding="utf-8")
+        self.assertIn("boom-new", current)
+        self.assertNotIn("OLD", current, "轮转后当前日志只留新记录")
+
+    def test_rotation_keeps_only_one_backup(self):
+        self.log.write_text("x" * crashlog.MAX_BYTES, encoding="utf-8")
+        crashlog.write_report("第一轮", "first")
+        self.log.write_text("y" * crashlog.MAX_BYTES, encoding="utf-8")
+        crashlog.write_report("第二轮", "second")
+        names = sorted(p.name for p in self.home.iterdir() if p.is_file())
+        self.assertEqual(names, ["crash.log", "crash.log.1"],
+                         "多次轮转不应堆积 crash.log.2/3")
+
+
 class DufsBinTest(unittest.TestCase):
     """验证内置 dufs 的查找与释放逻辑（onefile 打包后的核心机制）。"""
 

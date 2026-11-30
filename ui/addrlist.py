@@ -29,6 +29,9 @@ ACTIONS = (("open", "打开", 30), ("copy", "复制", 30), ("qr", "二维码", 4
 #: 只有这两种状态才真的打得开
 OPENABLE = ("运行中", "无响应")
 
+#: 默认空态文案；具体原因（未选网卡 / 端口填写中）由上层用 set_empty_text 覆盖
+DEFAULT_EMPTY_TEXT = "尚未选择共享地址"
+
 
 class AddressList(tk.Canvas):
     def __init__(self, master, *, bg: str = DARK["panel"],
@@ -44,6 +47,7 @@ class AddressList(tk.Canvas):
         self._on_overflow = on_overflow
         self._rows: list[dict] = []
         self._pills: list[dict] = []
+        self._empty_text = DEFAULT_EMPTY_TEXT
         self.hidden = 0
         self._hover = -1
         self._hover_chip: tuple[int, str] | None = None
@@ -52,12 +56,22 @@ class AddressList(tk.Canvas):
         self.bind("<Motion>", self._on_motion)
         self.bind("<Button-1>", self._on_click)
 
-    def set_rows(self, rows: Iterable[tuple[str, str, str]]) -> None:
-        """内容没变就不重绘：地址行由一串 Canvas 图形拼成，重建不便宜。"""
+    def set_rows(self, rows: Iterable[tuple[str, str, str]],
+                 empty_text: str | None = None) -> None:
+        """内容没变就不重绘：地址行由一串 Canvas 图形拼成，重建不便宜。
+
+        ``empty_text`` 是空态文案，由上层说明「为什么没有地址」——地址为空的
+        原因不止「没选目录」一种：端口正在编辑时也不该拿占位端口拼一条假地址，
+        否则用户会复制到一个根本不存在的端口。传 None 表示沿用上次的文案。
+
+        两者一起收口，避免「先换文案再换行」造成闪一帧旧提示。
+        """
         new = list(rows)
-        if new == self._rows:
+        text = self._empty_text if empty_text is None else (empty_text or DEFAULT_EMPTY_TEXT)
+        if new == self._rows and text == self._empty_text:
             return
         self._rows = new
+        self._empty_text = text
         self._redraw()
 
     # ---------------- 绘制 ----------------
@@ -75,7 +89,7 @@ class AddressList(tk.Canvas):
         self._pills = []
         if not self._rows:
             self.hidden = 0
-            self.create_text(12, 10, anchor="nw", text="尚未选择共享地址",
+            self.create_text(12, 10, anchor="nw", text=self._empty_text,
                              fill=DARK["muted"], font=ui_font(9))
             self._notify_overflow()
             return

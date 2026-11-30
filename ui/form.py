@@ -24,6 +24,9 @@ class FormStateMixin:
         # 用字符串输入：IntVar 在清空/输入非数字时 .get() 会抛 TclError，
         # 而 v_port 绑了 trace，用户在编辑框里删字就会触发错误弹窗。
         self.v_port = tk.StringVar(value="5000")
+        #: 端口输入暂时非法时的兜底值：沿用**上一次解析成功**的端口。
+        #: 旧实现恒定回落 5000，用户清空端口再关窗，配置就被静默改成 5000。
+        self._port_fallback = ServerConfig().port
         self.v_prefix = tk.StringVar(value="")
         self.v_upload = tk.BooleanVar(value=True)
         self.v_delete = tk.BooleanVar(value=False)
@@ -72,6 +75,7 @@ class FormStateMixin:
             return None, "端口必须是 1-65535 的整数"
         if not 1 <= port <= 65535:
             return None, "端口需在 1-65535 之间"
+        self._port_fallback = port       # 记住最近一次合法值，供编辑态兜底
         return port, ""
 
     def current_config(self) -> ServerConfig:
@@ -81,8 +85,9 @@ class FormStateMixin:
             share_path=self.v_path.get().strip(),
             bind=binds[0] if binds else "",
             binds=list(binds),
-            # 编辑过程中允许暂时非法；用 5000 占位，提交时由 port_from_form 报错
-            port=port if port is not None else 5000,
+            # 编辑过程中允许暂时非法：先沿用最近一次合法端口，提交时由
+            # port_from_form 报错；预览侧不会显示这个兜底值（见 _address_rows）
+            port=port if port is not None else self._port_fallback,
             path_prefix=self.v_prefix.get().strip(),
             allow_upload=self.v_upload.get(),
             allow_delete=self.v_delete.get(),
@@ -120,6 +125,10 @@ class FormStateMixin:
         if bindlist is not None and bindlist.items:
             bindlist.set_selection(self._pending_binds)
         self.v_port.set(str(cfg.port))
+        if 1 <= cfg.port <= 65535:
+            # 载入的端口也要成为兜底值：否则切方案后再清空输入框，
+            # 兜底会退回成默认端口，与实际使用的端口不一致
+            self._port_fallback = cfg.port
         self.v_prefix.set(cfg.path_prefix)
         self.v_upload.set(cfg.allow_upload)
         self.v_delete.set(cfg.allow_delete)

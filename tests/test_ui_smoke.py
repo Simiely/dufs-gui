@@ -67,6 +67,27 @@ class UiSmokeTest(unittest.TestCase):
             self.assertEqual(cfg.validate(), [])
             self.assertTrue(cfg.url().endswith("/files/"))
 
+    def test_port_edit_does_not_leak_fallback_port(self):
+        """W-04：端口编辑中不生成预览地址，空态说明原因（旧实现显示占位 5000）。"""
+        with tempfile.TemporaryDirectory() as td:
+            self.gui.v_path.set(td)
+            self.gui.v_port.set("8080")
+            self.gui._refresh_preview()
+            self.assertEqual(self.gui.current_config().port, 8080)
+            self.assertNotIn("端口", self.gui._addr_empty_hint(),
+                             "端口合法时空态不该再提端口")
+            for raw in ("", "abc", "70000", "0"):
+                self.gui.v_port.set(raw)
+                self.gui._refresh_preview()      # trace 路径不应抛异常
+                self.assertEqual(self.gui._address_rows(), [],
+                                 f"{raw!r} 不应生成预览地址")
+                hint = self.gui._addr_empty_hint()
+                self.assertIn("端口", hint, f"{raw!r} 的空态文案应说明端口问题")
+                self.assertNotIn("5000", hint, "空态不能暴露兜底端口")
+                # 兜底沿用最近一次合法端口，而不是恒定 5000
+                self.assertEqual(self.gui.current_config().port, 8080)
+        self.gui.v_port.set("5000")
+
     def test_port_input_validation(self):
         """清空/非数字/越界时不得抛 TclError，只返回可读提示。"""
         for raw in ("", "abc", "70000", "0"):

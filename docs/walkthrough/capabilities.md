@@ -62,12 +62,12 @@ related: []
 | C-ID | 能力 | 真源 |
 |---|---|---|
 | C-25 | 运行日志：实时追加、2000 行上限批量裁剪、底部跟随、清空 / 导出 | `app.py::_log/_clear_log/_export_log` |
-| C-26 | 地址列表：网址优先 + 网卡弱化注释；每行右侧「打开 / 复制 / 二维码」，点空白也复制，超容量提示「还有 N 个」 | `ui/addrlist.py`、`app.py::_address_rows` |
+| C-26 | 地址列表：网址优先 + 网卡弱化注释；每行右侧「打开 / 复制 / 二维码」，点空白也复制，超容量提示「还有 N 个」；端口编辑中不生成预览地址，空态说明原因 | `ui/addrlist.py`、`app.py::_address_rows/_addr_empty_hint` |
 | C-27 | 二维码：按行打开（默认该行地址）、多地址切换、复制链接 / 保存 PNG | `ui/dialog.py::build_qr_window`、`app.py::_open_qr_for` |
 | C-28 | 复制地址：按行复制该地址（运行中/预览都用该行 URL） | `app.py::_copy_one_url` |
 | C-29 | 高级设置弹窗：分组卡片 + 滚动，运行中提示「停止后生效」 | `ui/advanced.py` |
 | C-30 | 网页覆盖：汉化 + 去彩条 + 标题/favicon 注入 + 缓存版本号，失败逐项降级 | `core/webtweak.py::prepare_overlay` |
-| C-31 | 崩溃兜底：excepthook / 线程异常 / Tk 回调异常落盘 crash.log | `core/crashlog.py`、`app.py::report_callback_exception` |
+| C-31 | 崩溃兜底：excepthook / 线程异常 / Tk 回调异常落盘 crash.log（1 MiB 轮转为 `.1`，只留一份） | `core/crashlog.py`、`app.py::report_callback_exception` |
 | C-32 | 配置持久化：schema 版本化（v1→v2）、坏配置备份、原子写、recent_paths 迁出备份 | `core/config.py::load_config/save_config` |
 | C-33 | 启动计时埋点（DUFS_GUI_TIMING_FILE 才开启） | `core/timing.py` |
 

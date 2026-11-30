@@ -375,17 +375,34 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         cfg = self.current_config()
         if not cfg.share_path:
             return []
+        if self.port_from_form()[1]:
+            # 端口还在编辑（空 / 非数字 / 越界）：预览不拿占位端口拼地址。
+            # 占位值一旦显示出来，用户就会去复制/生成二维码，而那个端口根本不通；
+            # 空态文案会说明原因，见 _addr_empty_hint。
+            return []
         labels = self._current_labels()
         rows = []
         for bind in cfg.effective_binds():
             rows.append((cfg.url(bind=bind), labels.get(bind, bind), "预览"))
         return rows
 
+    def _addr_empty_hint(self) -> str:
+        """地址行空态文案：说清「为什么没有地址」，避免看起来像没反应过来。"""
+        cfg = self.current_config()
+        if not cfg.share_path:
+            return "尚未选择共享地址"
+        _, err = self.port_from_form()
+        if err:
+            return f"{err}，改好后显示访问地址"
+        if not cfg.effective_binds():
+            return "尚未选择共享网卡"
+        return "尚未选择共享地址"
+
     def _refresh_addr_list(self) -> None:
         if not hasattr(self, "addr_list"):
             return
-        rows = self._address_rows()
-        self.addr_list.set_rows(rows)
+        self.addr_list.set_rows(self._address_rows(),
+                                empty_text=self._addr_empty_hint())
         self._render_aux_status()
 
     def _aux_ip_parts(self) -> list[tuple[str, str]]:

@@ -19,6 +19,9 @@ from .dufsbin import resource_dir, verify_assets_dir, webui_dir
 
 MAX_POPUP = 900
 
+#: 单个 crash.log 的上限：超过就先轮转再写，避免长期运行把磁盘写满
+MAX_BYTES = 1024 * 1024
+
 
 def log_dir() -> Path:
     """与业务配置同目录，保证有写权限（exe 放 Program Files 也能写）。"""
@@ -37,6 +40,28 @@ def log_path() -> Path:
     return log_dir() / "crash.log"
 
 
+def _rotate_if_needed(p: Path, incoming: int) -> None:
+    """写前先看体积：超限就把现有 crash.log 挪成 crash.log.1。
+
+    只留一份备份：这份日志是排错线索，不是审计档案，旧记录被覆盖可以接受；
+    多份编号会让用户在"该发哪个文件给我"上多花一次沟通成本。
+    轮转本身失败一律吞掉——写日志的动作不能变成新的崩溃源。
+    """
+    try:
+        size = p.stat().st_size
+    except OSError:
+        return
+    if size + incoming <= MAX_BYTES:
+        return
+    backup = p.with_name(p.name + ".1")
+    try:
+        if backup.exists():
+            backup.unlink()
+        os.replace(p, backup)
+    except OSError:
+        pass
+
+
 def write_report(title: str, text: str) -> Path:
     """追加一条记录，返回日志路径（写失败也不再抛）。"""
     p = log_path()
@@ -44,10 +69,13 @@ def write_report(title: str, text: str) -> Path:
         p.parent.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         frozen = "frozen" if getattr(sys, "frozen", False) else "source"
+        # 先拼成一条再落盘：体积判断要算上这条自己，否则单条超限时永远不轮转
+        record = (f"\n===== {stamp} [{frozen}] py{sys.version.split()[0]} =====\n"
+                  f"{title}\n{text}\n"
+                  f"---- 环境 ----\n{env_report()}\n")
+        _rotate_if_needed(p, len(record.encode("utf-8")))
         with p.open("a", encoding="utf-8") as f:
-            f.write(f"\n===== {stamp} [{frozen}] py{sys.version.split()[0]} =====\n")
-            f.write(f"{title}\n{text}\n")
-            f.write(f"---- 环境 ----\n{env_report()}\n")
+            f.write(record)
     except OSError:
         pass
     return p
