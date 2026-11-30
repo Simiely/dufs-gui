@@ -75,6 +75,9 @@ class Widget:
     def grid_remove(self):
         self._mapped = False
 
+    def pack_forget(self):
+        self._mapped = False
+
     def columnconfigure(self, *_a, **_kw):
         pass
 

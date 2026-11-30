@@ -311,15 +311,24 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         self._refresh_preview()
 
     def _open_binds(self) -> None:
-        """网卡勾选模态弹窗：确定立即生效；×/Esc 丢弃未确认的勾选。"""
-        if self.manager.running:
+        """网卡勾选模态弹窗：确定立即生效；×/Esc 丢弃未确认的勾选。
+
+        弹窗里可以「刷新」重新枚举网卡，刷新后的列表随勾选一起回传并同步到
+        主窗模型——插上 USB 网卡/连上 VPN 后不用重启程序。
+        """
+        if self.manager.running or self._starting:
             return
-        chosen = dialogs.select_binds(self, list(self.bindlist.items),
-                                      self.bindlist.selected())
-        if chosen is None:
+        before = [item.address for item in self.bindlist.items]
+        result = dialogs.select_binds(self, list(self.bindlist.items),
+                                      self.bindlist.selected(),
+                                      refresh_on_open=True)
+        if result is None:
             return
-        self.bindlist.set_selection(chosen)
+        chosen, items = result
+        self.bindlist.set_items(items, chosen)
         self._pending_binds = self.bindlist.selected()
+        if [item.address for item in items] != before:
+            self._log(f"网卡列表已刷新：{len(items)} 个地址")
         self._log("共享网卡已更新：" + ("、".join(self._pending_binds) or "无"))
 
     def _active_states(self) -> list:

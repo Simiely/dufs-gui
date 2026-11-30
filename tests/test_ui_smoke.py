@@ -832,6 +832,108 @@ class UiSmokeTest(unittest.TestCase):
         b.destroy()                            # 模拟标题栏 ×
         self.assertIsNone(b._result)
 
+    def test_bind_dialog_refresh_finds_new_nic(self):
+        """弹窗内「刷新」能把新插入的网卡扫出来，并保留原有勾选。"""
+        from core.netif import NetIf
+
+        old = [NetIf("以太网", "10.4.240.16", 4, "ethernet", True),
+               NetIf("回环", "127.0.0.1", 4, "loopback", True)]
+        usb = NetIf("USB 网卡", "192.168.7.9", 4, "ethernet", True)
+        win = app_module.dialogs.build_bind_window(
+            self.gui, old, ["10.4.240.16"], lister=lambda: old + [usb])
+        try:
+            self.assertEqual(win._binds_rows, 2)
+            win.binds_refresh()
+            addresses = [it.address for it in win.binds_list.items]
+            self.assertIn("192.168.7.9", addresses, "刷新后应出现新网卡")
+            self.assertEqual(win.binds_list.selected(), ["10.4.240.16"],
+                             "原有勾选必须保留")
+            self.assertIn("新增 1", win.binds_status.cget("text"))
+            self.assertEqual(win._binds_rows, 3, "行数与窗口高度应跟着更新")
+            self.assertEqual(win._binds_size[1], 3 * 32 + 196)
+            self.assertIn("192.168.7.9",
+                          [it.address for it in win.binds_items])
+        finally:
+            win.destroy()
+
+    def test_bind_dialog_refresh_drops_missing_nic(self):
+        """刷新后消失的地址要从勾选里剔除；一个不剩时「确定」置灰。"""
+        from core.netif import NetIf
+
+        old = [NetIf("以太网", "10.4.240.16", 4, "ethernet", True),
+               NetIf("回环", "127.0.0.1", 4, "loopback", True)]
+        only_loopback = [NetIf("回环", "127.0.0.1", 4, "loopback", True)]
+        win = app_module.dialogs.build_bind_window(
+            self.gui, old, ["10.4.240.16"], lister=lambda: only_loopback)
+        try:
+            win.binds_refresh()
+            self.assertEqual(win.binds_list.selected(), [],
+                             "消失的地址不能继续留在勾选里")
+            self.assertIn("移除 1", win.binds_status.cget("text"))
+            self.assertEqual(win.binds_ok_button._state, "disabled")
+            self.assertIn("至少选择一个", win.binds_reason.cget("text"))
+        finally:
+            win.destroy()
+
+    def test_bind_dialog_refresh_on_open_replaces_stale_list(self):
+        """主窗入口「打开即刷新」：启动时抓的网卡表过期也能立刻看到新网卡。"""
+        from core.netif import NetIf
+
+        stale = [NetIf("回环", "127.0.0.1", 4, "loopback", True)]
+        fresh = [NetIf("USB 网卡", "192.168.7.9", 4, "ethernet", True),
+                 NetIf("回环", "127.0.0.1", 4, "loopback", True)]
+        win = app_module.dialogs.build_bind_window(
+            self.gui, stale, ["127.0.0.1"], lister=lambda: fresh,
+            refresh_on_open=True)
+        try:
+            self.assertEqual([it.address for it in win.binds_list.items],
+                             ["192.168.7.9", "127.0.0.1"])
+            self.assertEqual(win.binds_list.selected(), ["127.0.0.1"],
+                             "刷新不应丢掉仍然存在的勾选")
+            self.assertIn("新增 1", win.binds_status.cget("text"))
+            self.assertEqual(win._binds_rows, 2)
+        finally:
+            win.destroy()
+
+    def test_bind_dialog_refresh_failure_keeps_list(self):
+        """枚举抛异常时只提示，不清空列表、不关弹窗。"""
+        from core.netif import NetIf
+
+        items = [NetIf("以太网", "10.4.240.16", 4, "ethernet", True)]
+
+        def boom():
+            raise OSError("iphlpapi 不可用")
+
+        win = app_module.dialogs.build_bind_window(
+            self.gui, items, ["10.4.240.16"], lister=boom)
+        try:
+            win.binds_refresh()
+            self.assertEqual([it.address for it in win.binds_list.items],
+                             ["10.4.240.16"])
+            self.assertEqual(win.binds_list.selected(), ["10.4.240.16"])
+            self.assertIn("刷新失败", win.binds_status.cget("text"))
+        finally:
+            win.destroy()
+
+    def test_open_binds_syncs_refreshed_items(self):
+        """弹窗刷新出的网卡要回写到主窗模型，否则新网卡勾了也白勾。"""
+        from core.netif import NetIf
+
+        new_items = [NetIf("USB 网卡", "192.168.7.9", 4, "ethernet", True),
+                     NetIf("回环", "127.0.0.1", 4, "loopback", True)]
+        orig_items = list(self.gui.bindlist.items)
+        orig_sel = self.gui.bindlist.selected()
+        try:
+            with mock.patch.object(app_module.dialogs, "select_binds",
+                                   return_value=(["192.168.7.9"], new_items)):
+                self.gui._open_binds()
+            self.assertEqual([it.address for it in self.gui.bindlist.items],
+                             ["192.168.7.9", "127.0.0.1"])
+            self.assertEqual(self.gui.bindlist.selected(), ["192.168.7.9"])
+            self.assertEqual(self.gui._pending_binds, ["192.168.7.9"])
+        finally:
+            self.gui.bindlist.set_items(orig_items, orig_sel)
+
     def test_bind_dialog_confirm_applies_preview(self):
         from core.netif import NetIf
 
@@ -847,7 +949,7 @@ class UiSmokeTest(unittest.TestCase):
                 self.gui.v_path.set(td)
                 self.gui.bindlist.set_items(items, ["10.4.240.16"])
                 with mock.patch.object(app_module.dialogs, "select_binds",
-                                       return_value=["127.0.0.1"]):
+                                       return_value=(["127.0.0.1"], items)):
                     self.gui._open_binds()
                 self.assertEqual(self.gui.bindlist.selected(), ["127.0.0.1"])
                 self.assertEqual(self.gui._aux_full, "127.0.0.1")

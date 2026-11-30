@@ -107,6 +107,26 @@ class BindCheckList(ttk.Frame):
                 out.append(item.address)
         return out
 
+    def relayout(self, items: Iterable[NetIf], selected: Iterable[str] = (),
+                 *, visible_rows: int | None = None,
+                 text_budget: int | None = None) -> None:
+        """刷新网卡后整表重建：条目、可视行数与文本预算都可能变。
+
+        行数与预算必须在 ``set_items`` 之前落到实例上——行控件是在建表时
+        按这两个值生成的，事后改只能影响到下一次重建。
+        """
+        if visible_rows is not None:
+            self._visible_rows = max(1, int(visible_rows))
+        if text_budget is not None:
+            self._text_budget = max(0, int(text_budget))
+        self.set_items(items, selected)
+        if self._headless:
+            return
+        try:
+            self.canvas.configure(height=self._row_height * self._visible_rows)
+        except Exception:
+            pass
+
     def set_selection(self, addresses: Iterable[str]) -> None:
         chosen = set(addresses)
         # 通配地址独占：恢复旧配置时若同时含 0.0.0.0 与具体 IP，只保留通配

@@ -16,6 +16,7 @@ from pathlib import Path
 from tkinter import filedialog, ttk
 
 from core import qr
+from core.netif import list_interfaces
 from core.theme import (DARK, SPACE, apply_theme, enable_windows_dark_titlebar,
                         enable_windows_rounded_corners, fonts)
 from core.winpos import center_on_parent, work_area_height
@@ -375,6 +376,16 @@ BIND_MAX_ROWS = 20
 BIND_MIN_W = 400
 BIND_MAX_W = 720
 
+HINT_NORMAL = "可多选；勾选后点「确定」生效"
+HINT_EMPTY = "未检测到可用网络地址"
+
+
+def _head_needed_width(hint_text: str, status_text: str) -> int:
+    """说明行放得下「左侧说明 + 右侧状态」所需的最小窗宽，避免状态文字被裁。"""
+    f = fonts()["caption"]
+    return (text_width(hint_text, f) + text_width(status_text, f)
+            + 2 * SPACE["lg"])
+
 
 class _RowTip:
     """行内文本超长时的悬停提示（深色，跟随光标）。"""
@@ -405,15 +416,39 @@ class _RowTip:
             self.tip = None
 
 
-def build_bind_window(parent: tk.Misc, items: list,
-                      selected=(), title: str = "选择共享网卡") -> tk.Toplevel:
+def _bind_rows_visible(count: int, screen_h: int) -> int:
+    """一次能显示的行数：≤20 行全部可见，超出封顶 20；小屏按工作区兜底。"""
+    max_rows_fit = max(1, (screen_h - 80 - BIND_CHROME_H) // BIND_ROW_H)
+    return max(1, min(count, BIND_MAX_ROWS, max_rows_fit))
+
+
+def _bind_width_for(items: list, scroll: bool) -> tuple[int, int]:
+    """按最长一行内容算窗宽，返回 (窗宽, 每行被非文本占用的像素)。"""
+    f = fonts()
+    content_w = 0
+    for item in items:
+        content_w = max(content_w, text_width(item.address, f["mono"]) + 12
+                        + text_width(item.name or "", f["caption"]))
+    cols = 120 + (14 if scroll else 0)     # 边距 + 勾选框 + IP 起点 + 行内间距
+    return min(BIND_MAX_W, max(BIND_MIN_W, content_w + cols)), cols
+
+
+def build_bind_window(parent: tk.Misc, items: list, selected=(),
+                      title: str = "选择共享网卡",
+                      lister=None, refresh_on_open: bool = False) -> tk.Toplevel:
     """网卡多选弹窗（不进入模态循环，便于测试）。
 
     IP 是主信息，网卡名只作弱化副文本。确定 = 保存并生效；标题栏 × 与 Esc
     都是取消（丢弃未确认的勾选）。全不选时「确定」置灰并显示原因。
+
+    「刷新」重新枚举网卡：新插入的适配器（USB 网卡、VPN、虚拟网卡）不用重启
+    程序就能出现；仍然存在的勾选保留，消失的地址自动从勾选里剔除。``lister``
+    用于测试注入，默认即 ``core.netif.list_interfaces``；``refresh_on_open``
+    让弹窗一打开就先枚举一次（主窗入口用），避免用户还得多点一下。
     """
     from .bindlist import COMPACT_ROW_HEIGHT, BindCheckList
 
+    lister = lister or list_interfaces
     # 只列真正有地址的网卡：断开的/纯占位适配器（地址为空）直接过滤掉
     items = [it for it in items if (it.address or "").strip()]
     empty = not items
@@ -421,31 +456,36 @@ def build_bind_window(parent: tk.Misc, items: list,
     win._binds_done = False
     body = _card(win)
     ttk.Label(body, text="选择要共享的网卡", style="CardTitle.TLabel").pack(anchor="w")
-    hint = ttk.Label(body, text="可多选；勾选后点「确定」生效",
+    # 说明与「当前共几个地址」同一行：右侧状态位不额外占高度，也不挤按钮行
+    head = ttk.Frame(body, style="Card.TFrame")
+    head.pack(fill="x", pady=(SPACE["xs"], SPACE["sm"]))
+    head.columnconfigure(0, weight=1)
+    hint = ttk.Label(head, text=HINT_NORMAL,
                      style="MutedCard.TLabel", font=fonts()["caption"])
-    hint.pack(anchor="w", pady=(SPACE["xs"], SPACE["sm"]))
+    hint.grid(row=0, column=0, sticky="w")
+    status = ttk.Label(head, text="", style="MutedCard.TLabel",
+                       font=fonts()["caption"])
+    status.grid(row=0, column=1, sticky="e")
 
     # 高度按数量自适应：全部一次可见；只有 >20 行（或小屏放不下）才滚动
     screen_h = work_area_height(win)
-    max_rows_fit = max(1, (screen_h - 80 - BIND_CHROME_H) // BIND_ROW_H)
-    rows_visible = max(1, min(len(items), BIND_MAX_ROWS, max_rows_fit))
+    rows_visible = _bind_rows_visible(len(items), screen_h)
     scroll = len(items) > rows_visible
-
-    # 宽度按最长一行内容自适应，封顶后超长文本省略 + tooltip
-    f = fonts()
-    content_w = 0
-    for item in items:
-        content_w = max(content_w, text_width(item.address, f["mono"]) + 12
-                        + text_width(item.name or "", f["caption"]))
-    cols = 120 + (14 if scroll else 0)     # 边距 + 勾选框 + IP 起点 + 行内间距
-    width = min(BIND_MAX_W, max(BIND_MIN_W, content_w + cols))
-    listing = BindCheckList(body, compact=True, visible_rows=rows_visible,
-                            text_budget=width - cols)
+    width, cols = _bind_width_for(items, scroll)
     if empty:
         rows_visible = 0
         scroll = False
-        hint.configure(text="未检测到可用网络地址")
-    else:
+        hint.configure(text=HINT_EMPTY)
+    status.configure(text=HINT_EMPTY if empty else f"共 {len(items)} 个地址",
+                     foreground=DARK["muted"])
+    # 说明行也要放得下，否则右侧状态文字会被窗口边缘裁掉
+    width = min(BIND_MAX_W, max(
+        width, _head_needed_width(hint.cget("text"), status.cget("text"))))
+
+    listing = BindCheckList(body, compact=True, visible_rows=rows_visible,
+                            text_budget=width - cols)
+    packed = not empty
+    if not empty:
         listing.pack(fill="both", expand=True)
         listing.canvas.configure(height=COMPACT_ROW_HEIGHT * rows_visible)
 
@@ -487,25 +527,98 @@ def build_bind_window(parent: tk.Misc, items: list,
                 text="" if chosen else "至少选择一个",
                 foreground=DARK["danger"] if not chosen else DARK["muted"])
 
+    def refresh() -> None:
+        """重新枚举网卡：保留仍存在的勾选，剔除已消失的地址。"""
+        nonlocal items, empty, rows_visible, scroll, width, cols, packed
+        before = {it.address for it in items if it.address}
+        chosen = listing.selected()
+        try:
+            fresh = [it for it in (lister() or []) if (it.address or "").strip()]
+        except Exception as e:  # noqa: BLE001 - 枚举失败不应把弹窗关掉
+            status.configure(text=f"刷新失败：{type(e).__name__}",
+                             foreground=DARK["danger"])
+            return
+        after = {it.address for it in fresh if it.address}
+        added = [a for a in after if a not in before]
+        gone = [a for a in before if a not in after]
+        keep = [a for a in chosen if a in after]
+
+        items = fresh
+        empty = not items
+        rows_visible = 0 if empty else _bind_rows_visible(len(items), screen_h)
+        scroll = len(items) > rows_visible
+        # 先把文案定下来：窗宽要把「左侧说明 + 右侧状态」一起算进去
+        hint.configure(text=HINT_EMPTY if empty else HINT_NORMAL)
+        parts = [f"共 {len(items)} 个地址"]
+        if added:
+            parts.append(f"新增 {len(added)}")
+        if gone:
+            parts.append(f"移除 {len(gone)}")
+        status.configure(text=" · ".join(parts),
+                         foreground=DARK["ok"] if added else DARK["muted"])
+        width, cols = _bind_width_for(items, scroll)
+        width = min(BIND_MAX_W, max(
+            width, _head_needed_width(hint.cget("text"), status.cget("text"))))
+
+        if empty:
+            if packed:
+                try:
+                    listing.pack_forget()
+                except Exception:
+                    pass
+                packed = False
+        else:
+            if not packed:
+                # 原本是空态（列表没 pack 过）：重新插入到说明行与提示行之间
+                listing.pack(fill="both", expand=True, before=reason)
+                packed = True
+            listing.relayout(items, keep, visible_rows=rows_visible,
+                             text_budget=width - cols)
+            bind_tips()
+
+        win.binds_items = list(items)
+        win._binds_size = (width, rows_visible * COMPACT_ROW_HEIGHT + BIND_CHROME_H)
+        win._binds_rows = rows_visible
+        win._binds_scroll = scroll
+        win._binds_empty = empty
+        try:
+            win.geometry(f"{width}x{win._binds_size[1]}")
+        except Exception:
+            pass
+
+        sync_ok()
+
+    RoundButton(foot, "刷新", command=refresh, width=56, height=28, radius=8,
+                kind="outline", bg=DARK["bg"],
+                font=ui_font(9)).pack(side="left")
+
     listing._on_change = sync_ok
     listing.set_items(items, selected)
     sync_ok()
     # 行文本被省略时，悬停显示完整值（数量少/宽度够时不会触发）
     tip = _RowTip(win)
-    for row in listing._rows:
-        full = row.get("full_text")
-        if not full:
-            continue
-        row["row"].bind(
-            "<Enter>",
-            lambda e, t=full: tip.show(t, e.x_root, e.y_root), add="+")
-        row["row"].bind("<Leave>", lambda e: tip.hide(), add="+")
+
+    def bind_tips() -> None:
+        """重建行之后重新绑：旧行已销毁，绑定跟着一起消失。"""
+        for row in listing._rows:
+            full = row.get("full_text")
+            if not full:
+                continue
+            row["row"].bind(
+                "<Enter>",
+                lambda e, t=full: tip.show(t, e.x_root, e.y_root), add="+")
+            row["row"].bind("<Leave>", lambda e: tip.hide(), add="+")
+
+    bind_tips()
 
     win.bind("<Escape>", cancel)
     win.protocol("WM_DELETE_WINDOW", cancel)
     win.binds_list = listing
     win.binds_ok_button = ok_btn
     win.binds_reason = reason
+    win.binds_status = status
+    win.binds_items = list(items)
+    win.binds_refresh = refresh
     win.binds_confirm = confirm
     win.binds_cancel = cancel
     win.binds_esc = cancel
@@ -513,12 +626,25 @@ def build_bind_window(parent: tk.Misc, items: list,
     win._binds_rows = rows_visible
     win._binds_scroll = scroll
     win._binds_empty = empty
+    if refresh_on_open:
+        # 打开即枚举一次：主窗的网卡表可能是启动时抓的，早过期了
+        refresh()
     return win
 
 
-def select_binds(parent: tk.Misc, items: list, selected=()) -> list[str] | None:
-    """模态网卡勾选：确定返回勾选地址，取消/×/Esc 返回 None。"""
-    win = build_bind_window(parent, items, selected)
+def select_binds(parent: tk.Misc, items: list, selected=(),
+                 lister=None,
+                 refresh_on_open: bool = False) -> tuple[list[str], list] | None:
+    """模态网卡勾选：确定返回 ``(勾选地址, 刷新后的网卡列表)``，取消返回 None。
+
+    把刷新后的列表一并回传，主窗的网卡模型才能跟上——否则用户刷新后勾选的
+    新网卡不在主窗模型里，会被静默丢掉。
+    """
+    win = build_bind_window(parent, items, selected, lister=lister,
+                            refresh_on_open=refresh_on_open)
     width, height = win._binds_size
     _modal(win, width, height)
-    return getattr(win, "_result", None)
+    chosen = getattr(win, "_result", None)
+    if not chosen:
+        return None
+    return list(chosen), list(win.binds_items)
