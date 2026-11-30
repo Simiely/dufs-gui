@@ -1,6 +1,6 @@
 # AGENTS.md · dufs-gui 项目规则
 
-> 📌 **文档基线**：2026-11-30（`1a02d4f`）—— 收尾 W-04/W-06：端口编辑不生成预览地址、crash.log 轮转（v1.8.3）
+> 📌 **文档基线**：2026-11-30（`38edc65`）—— 自检重定向编码与无桌面弹窗（v1.8.4）
 > 更新文档/代码后请更新此行（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 >
 > 本文件由 `tools/repo-kit/generate.py` 从 [`schema/agents.template.md`](schema/agents.template.md)
