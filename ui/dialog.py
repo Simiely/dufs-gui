@@ -567,6 +567,10 @@ def build_bind_window(parent: tk.Misc, items: list, selected=(),
                 except Exception:
                     pass
                 packed = False
+            # 列表虽然收起了，控件里还留着上一轮的条目与勾选：不清掉的话
+            # selected() 仍返回已消失的地址，「确定」也保持可点，点下去会把
+            # 一个已经不存在的地址回传给主窗（主窗模型里找不到，静默丢弃）。
+            listing.set_items([], ())
         else:
             if not packed:
                 # 原本是空态（列表没 pack 过）：重新插入到说明行与提示行之间

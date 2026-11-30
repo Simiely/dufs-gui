@@ -294,6 +294,13 @@ class DufsProcess:
                 sock = socket.socket(fam, socket.SOCK_STREAM)
                 sock.settimeout(0.3)
                 if sock.connect_ex((host.strip("[]"), port)) == 0:
+                    # 端口通 ≠ dufs 通：同端口可能有别的进程在 listen（探测后被人
+                    # 抢绑、或降级重试撞上占用者），dufs 自己反而因 bind 失败秒退。
+                    # 给它一个落定窗口再确认还活着——实测绑定失败约 30ms 退出，
+                    # 不确认就会把别人的监听谎报成"降级启动成功"。
+                    time.sleep(0.12)
+                    if self.proc is None or self.proc.poll() is not None:
+                        return False
                     return True
             except OSError:
                 pass

@@ -552,12 +552,18 @@ class RoundPanel(tk.Canvas):
         self._round.place(0, 0, w, h)
         i = self._inset
         self.coords(self._win, i, i)
-        if w > 2 * i and h > 2 * i:
+        if w <= 2 * i or h <= 2 * i:
+            return
+        # expand 卡片的高度由 grid 分配，必须把 body 撑满格子；
+        # 自适应卡片只锁宽度、高度交给 body 的请求高度——否则内容变高时 body
+        # 实际尺寸不变、<Configure> 不触发，_on_body 等不到重算，多出来的
+        # 状态行/失败详情会被卡片下边缘裁掉（实机表现：按钮与详情整块消失）。
+        if self._expand:
             self.itemconfigure(self._win, width=w - 2 * i, height=h - 2 * i)
+        else:
+            self.itemconfigure(self._win, width=w - 2 * i)
 
     def _on_body(self, event=None):
-        if self._expand:
-            return
         try:
             need = self.body.winfo_reqheight() + 2 * self._inset
         except Exception:

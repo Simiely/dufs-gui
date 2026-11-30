@@ -273,6 +273,7 @@ class Canvas(Widget):
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
         self._items = {}
+        self._item_opts = {}
         self._seq = 0
 
     def _new_id(self):
@@ -309,6 +310,9 @@ class Canvas(Widget):
         pass
 
     def itemconfigure(self, iid, **kw):
+        # 记录而不是丢弃：圆角卡片的"是否锁死内嵌 body 高度"是布局契约，
+        # 桩里没有真实几何，只能靠断言这里下发的参数来防回归。
+        self._item_opts.setdefault(iid, {}).update(kw)
         return None
 
     def bbox(self, *_a):
@@ -331,6 +335,7 @@ class Tk(Widget):
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
         self._after = []
+        self._idle = []
 
     def title(self, *_a):
         pass
@@ -390,6 +395,17 @@ class Tk(Widget):
         self._after.append(cb)  # 不真正循环，避免无限递归
         return "t"
 
+    def after_idle(self, cb=None, *_a):
+        self._idle.append(cb)  # 由 _run_idle 手动触发，模拟"空闲时执行"
+        return "i"
+
+    def _run_idle(self):
+        """把排队的空闲回调跑一遍（真实 Tk 由事件循环触发）。"""
+        while self._idle:
+            cb = self._idle.pop(0)
+            if cb is not None:
+                cb()
+
     def mainloop(self, *_a):
         pass
 
@@ -407,11 +423,15 @@ class Tk(Widget):
 
 
 class Text(Widget):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.see_calls = 0
+
     def insert(self, *_a, **_kw):
         pass
 
     def see(self, *_a):
-        pass
+        self.see_calls += 1
 
     def get(self, *_a):
         return ""

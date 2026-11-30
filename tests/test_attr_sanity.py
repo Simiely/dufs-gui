@@ -29,7 +29,8 @@ UI_SOURCES = [APP] + sorted((REPO / "ui").glob("*.py"))
 #: 它们"用到了但没在本类赋值"是正常的，不应报错。
 #: 新增 Tk 方法调用时需补充本列表。
 TK_BUILTINS = {
-    "after", "after_cancel", "attributes", "bind", "bind_all", "bind_class",
+    "after", "after_cancel", "after_idle", "attributes", "bind", "bind_all",
+    "bind_class",
     "bell", "clipboard_append", "clipboard_clear", "clipboard_get",
     "columnconfigure", "config", "configure", "deiconify", "destroy",
     "event_add", "event_delete", "event_generate", "focus", "focus_displayof",

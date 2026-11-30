@@ -240,6 +240,28 @@ class UiSmokeTest(unittest.TestCase):
         self.assertGreater(self.gui._log_lines, 0)
         self.gui._clear_log()
 
+    def test_log_scroll_is_coalesced(self):
+        """一批日志只滚一次底部。
+
+        逐行 ``see("end")`` 会在每次插入后强制同步重绘（实测 0.05 → 1.45 ms/行），
+        dufs 高并发时一轮 400 条就是几百毫秒卡顿。滚动必须合并到空闲时执行。
+        """
+        self.gui._clear_log()
+        self.gui._run_idle()
+        before = self.gui.log_text.see_calls
+        for i in range(50):
+            self.gui._log(f"批量 {i}")
+        self.assertEqual(self.gui.log_text.see_calls, before,
+                         "插入期间不应逐行滚动")
+        self.gui._run_idle()
+        self.assertEqual(self.gui.log_text.see_calls, before + 1,
+                         "50 行日志只应产生一次滚动")
+        # 已经在底部时继续写，仍然只排一次
+        self.gui._log("再来一行")
+        self.gui._run_idle()
+        self.assertEqual(self.gui.log_text.see_calls, before + 2)
+        self.gui._clear_log()
+
     def test_start_stop_flow(self):
         """用一个会真正监听端口的假 dufs，跑通开启→运行→停止全流程。
 
@@ -487,6 +509,28 @@ class UiSmokeTest(unittest.TestCase):
         btn.set_state("disabled")
         self.assertEqual(btn["state"], "disabled")
         btn.set_state("normal")
+
+    def test_autoheight_card_keeps_body_height_free(self):
+        """自适应卡片只锁 body 宽度，高度必须留给内容（实机裁切的根因）。
+
+        锁死高度的后果：状态行从 1 行变 2 行、失败详情展开时，body 实际尺寸
+        不变，<Configure> 不触发，RoundPanel 永远等不到重算，多出来的内容被
+        卡片下边缘裁掉——实机表现为「打开网页 / 复制地址」和失败详情整块消失。
+        """
+        from types import SimpleNamespace
+
+        from ui.roundrect import RoundPanel
+
+        auto = RoundPanel(self.gui, expand=False)
+        auto._on_configure(SimpleNamespace(width=400, height=180))
+        opts = auto._item_opts[auto._win]
+        self.assertIn("width", opts)
+        self.assertNotIn("height", opts, "自适应卡片不能锁死 body 高度")
+
+        fixed = RoundPanel(self.gui, expand=True)
+        fixed._on_configure(SimpleNamespace(width=400, height=180))
+        self.assertEqual(fixed._item_opts[fixed._win].get("height"), 180 - 2 * fixed._inset,
+                         "expand 卡片必须撑满格子，否则日志区留白")
 
     def test_failure_detail_hidden_until_error(self):
         from core.instances import InstanceState

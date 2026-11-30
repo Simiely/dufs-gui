@@ -135,6 +135,8 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         self._start_thread: threading.Thread | None = None
         #: 日志区已写入的行数（含换行）与「是否跟随底部」的依据
         self._log_lines = 0
+        #: 滚动合并：一批日志只在空闲时 see("end") 一次（逐行滚会强制同步重绘）
+        self._log_scroll_pending = False
 
         self._build_vars()
         timing.mark("vars_ready")
@@ -1012,8 +1014,30 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
             self.log_text.delete("1.0", f"{drop + 1}.0")
             self._log_lines -= drop
         if follow:
-            self.log_text.see("end")
+            self._scroll_log_soon()
         self.log_text.configure(state="disabled")
+
+    def _scroll_log_soon(self) -> None:
+        """合并滚动：一批日志只在空闲时滚一次。
+
+        逐行 ``see("end")`` 会在每次插入后强制同步重排整段文本（实测
+        0.05 → 1.45 ms/行，``see`` 自身只有 0.003 ms，贵的是重绘）。
+        dufs 高并发时一轮队列可达 400 条，逐行滚就是几百毫秒的卡顿。
+        """
+        if self._log_scroll_pending:
+            return
+        self._log_scroll_pending = True
+        try:
+            self.after_idle(self._scroll_log_end)
+        except Exception:  # noqa: BLE001 - 窗口销毁时忽略
+            self._log_scroll_pending = False
+
+    def _scroll_log_end(self) -> None:
+        self._log_scroll_pending = False
+        try:
+            self.log_text.see("end")
+        except Exception:  # noqa: BLE001
+            pass
 
     def _clear_log(self) -> None:
         self.log_text.configure(state="normal")

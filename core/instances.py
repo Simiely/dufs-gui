@@ -34,6 +34,10 @@ class InstanceState:
     process: DufsProcess | None = None
     plan: LaunchPlan | None = None
     degraded: bool = False
+    #: 失败原因是否与网页皮肤有关、值得去掉皮肤再试一次。
+    #: 端口冲突这类失败重试毫无意义，还会把「别人占着的端口」误当成自己的
+    #: 就绪信号（实测会谎报「降级启动成功」并汇总成「均已启动」）。
+    retry_skin: bool = True
 
     @property
     def running(self) -> bool:
@@ -117,6 +121,7 @@ class InstanceManager:
             if probe(st.port, st.plan.host_check):
                 # 只影响该地址：不启动这一项，其他地址继续
                 st.status, st.detail = "失败", f"端口 {st.port} 已被占用"
+                st.retry_skin = False      # 换皮肤解决不了端口冲突
                 self.log_queue.put(("log", f"[{st.display}] 端口 {st.port} 已被占用，跳过"))
                 continue
             if self._spawn(st, binary):
@@ -124,9 +129,10 @@ class InstanceManager:
 
         self._wait_all(pending, wait)
 
-        # 皮肤导致启动失败时，对失败项单独降级重试一次（不写盘、不影响其他实例）
+        # 皮肤导致启动失败时，对失败项单独降级重试一次（不写盘、不影响其他实例）。
+        # 端口冲突不在其列：不是皮肤造成的，重试只会撞上同一个占用者。
         retry = [s for s in self.states if s.status == "失败" and s.plan
-                 and s.plan.fallback_args]
+                 and s.plan.fallback_args and s.retry_skin]
         for st in retry:
             self._retry_without_skin(st, binary, wait)
 

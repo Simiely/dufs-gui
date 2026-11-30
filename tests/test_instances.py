@@ -113,6 +113,63 @@ class InstanceManagerTest(unittest.TestCase):
         self.assertIsNone(states["10.4.240.16"].process,
                           "端口被占的地址不应创建进程")
 
+    def test_occupied_port_is_not_retried_without_skin(self):
+        """端口冲突不是皮肤造成的，不能触发「去皮肤重试」。
+
+        实机踩到的链路：探到端口被占 → 判失败 → 仍按皮肤失败重试 → dufs 绑定
+        失败秒退，而重试期间「端口能连上」其实是别人在监听 → 谎报「降级启动
+        成功」，汇总成「2 个地址均已启动」，用户以为两个都起来了。
+        """
+        cfg = ServerConfig(share_path=self.tmp.name, port=5055, custom_ui=True,
+                           binds=["127.0.0.1", "10.4.240.16"])
+        group = build_launch_plans(cfg, binary=sys.executable, diagnose_skin=False)
+        self.assertTrue(any(p.fallback_args for p in group.plans),
+                        "前置条件：启用网页美化时每个地址都应有降级参数")
+
+        fake = type("Fake", (FakeDufsProcess,), {"fail_binds": set()})
+        manager = self._manager(fake)
+        probe = lambda port, host: host == "10.4.240.16"  # noqa: E731
+        summary = manager.start(sys.executable, group.plans, self.labels,
+                                probe=probe)
+
+        state = {s.bind: s for s in manager.states}["10.4.240.16"]
+        self.assertEqual(state.status, "失败")
+        self.assertFalse(state.retry_skin)
+        self.assertIsNone(state.process, "端口被占的地址不应为重试再拉起进程")
+        self.assertIn("1 个失败", summary)
+
+        logs = []
+        while not manager.log_queue.empty():
+            kind, payload = manager.log_queue.get_nowait()
+            if kind == "log":
+                logs.append(payload)
+        self.assertFalse([line for line in logs if "重试" in line],
+                         "端口冲突不应出现「尝试不带网页皮肤重试」")
+
+    def test_wait_ready_rejects_foreign_listener(self):
+        """端口能连上但 dufs 已死：不能判定为就绪。
+
+        别人占着端口时，connect_ex 会成功；若不做存活确认，就会把别人的监听
+        当成自己的服务，界面显示「已启动」，实际一个包都送不到 dufs。
+        """
+        import socket
+
+        from core.netutil import find_free_port
+        from core.server import DufsProcess
+
+        port = find_free_port(5490, "127.0.0.1")
+        holder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        holder.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        holder.bind(("127.0.0.1", port))
+        holder.listen(1)
+        self.addCleanup(holder.close)
+
+        proc = DufsProcess(queue.Queue())
+        proc.start(sys.executable, ["-c", "import sys; sys.exit(1)"])
+        self.addCleanup(proc.stop)
+        self.assertFalse(proc.wait_ready(port, "127.0.0.1", timeout=2.0),
+                         "子进程已退出时不得因为端口可连就判就绪")
+
     def test_all_failed_status(self):
         fake = type("Fake", (FakeDufsProcess,),
                     {"fail_binds": {"127.0.0.1", "10.4.240.16"}})
