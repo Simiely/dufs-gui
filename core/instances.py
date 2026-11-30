@@ -138,7 +138,8 @@ class InstanceManager:
 
         results = [(s.bind, s.status == "运行中", s.detail) for s in self.states]
         self.last_summary = summarize_start_results(results)
-        self.log_queue.put(("log", self.last_summary))
+        # 汇总文案只由界面层记一次（_on_start_done）：这里再记一遍会让部分失败时
+        # 同一句汇总在运行日志里出现两行，用户会以为启动了两次。
         return self.last_summary
 
     def _spawn(self, st: InstanceState, binary: str | os.PathLike,
@@ -151,6 +152,8 @@ class InstanceManager:
             st.process.start(binary, list(args or st.plan.args))
         except Exception as e:  # noqa: BLE001
             st.status, st.detail = "失败", f"启动失败：{e}"
+            # 进程根本没起来（exe 缺失/无执行权限/路径非法）：换皮肤救不了，不要重试
+            st.retry_skin = False
             self.log_queue.put(("log", f"[{st.display}] 启动失败：{e}"))
             return False
         st.status, st.detail = "启动中", ""

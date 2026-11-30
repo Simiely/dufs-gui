@@ -42,6 +42,14 @@ LIVE_STATUS = frozenset({"运行中", "无响应", "启动中", "失败", "已�
 MAX_LOG_LINES = 2000
 TRIM_CHUNK = 400
 
+#: 「服务状态」最多列几行异常：地址一多（VPN/虚拟网卡）会把运行日志挤没，
+#: 其余异常改由失败详情区列出。
+MAX_STATUS_ROWS = 6
+
+#: 失败详情文本框的高度范围（行）：内容少时不空一大块，多了可滚动
+DETAIL_MIN_LINES = 3
+DETAIL_MAX_LINES = 6
+
 #: 单次启动等待每个地址就绪的最长时间（多地址并行，不叠加）
 START_WAIT = 8.0
 
@@ -137,6 +145,8 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         self._log_lines = 0
         #: 滚动合并：一批日志只在空闲时 see("end") 一次（逐行滚会强制同步重绘）
         self._log_scroll_pending = False
+        #: 当前「服务状态」里实际列出的异常行数（超上限时另有指路行）
+        self._status_rows_count = 0
 
         self._build_vars()
         timing.mark("vars_ready")
@@ -752,7 +762,7 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
             summary = self.manager.start(binary, plans, labels, wait=START_WAIT)
         except Exception as e:  # noqa: BLE001 - 线程里的异常会静默消失
             summary = f"启动异常：{type(e).__name__}: {e}"
-            self.log_queue.put(("log", summary))
+        # 这条文案只随 start_done 回传，由主线程统一记一次（这里再记会重复）
         self.log_queue.put(("start_done", summary))
 
     def _on_start_done(self, summary: str) -> None:
@@ -763,6 +773,8 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         self._start_thread = None
         cfg = self._start_cfg or self.current_config()
         self._start_cfg = None
+        # 汇总文案在界面层只记一次（含线程异常文本），下面各分支只补每地址细节
+        self._log(summary)
 
         self._render_status_rows()
         running = len(self.manager.running_states)
@@ -774,7 +786,7 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
             self.btn_start.configure(state="normal")
             self.btn_stop.configure(state="disabled")
             self._set_config_enabled(True)
-            self._log(summary)
+            # 汇总行已在方法开头统一记过，这里只补每地址的失败原因
             self._log(self.manager.failures_text())
             self._update_detail_area(force_expand=True)
             return
@@ -791,7 +803,6 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
             tag = "（已降级：未使用自定义皮肤）" if st.degraded else ""
             self._log(f"已启动：{st.display} · {st.url}{tag}")
         if self.manager.failed_states():
-            self._log(summary)
             self._log(self.manager.failures_text())
         self._update_detail_area()
 
@@ -860,13 +871,15 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         for child in host.winfo_children():
             child.destroy()
         states = self._active_states()
+        shown: list = []
         if states:
             problems = [st for st in states
                         if not st.running and st.status != "启动中"]
             colors = {"运行中": self.colors["ok"], "启动中": self.colors["warn"],
                       "无响应": self.colors["warn"], "失败": self.colors["danger"],
                       "已退出": self.colors["danger"]}
-            for i, st in enumerate(problems):
+            shown = problems[:MAX_STATUS_ROWS]
+            for i, st in enumerate(shown):
                 row = tk.Frame(host, bg=self.colors["panel"])
                 row.grid(row=i, column=0, sticky="ew", pady=(0, 2))
                 row.columnconfigure(1, weight=1)
@@ -881,8 +894,25 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
                          fg=colors.get(st.status, self.colors["muted"]),
                          font=("Microsoft YaHei UI", 9), anchor="e").grid(
                     row=0, column=2, sticky="e", padx=(8, 0))
+            # 地址多时不能无限长高：状态卡会把运行日志挤到看不见。其余异常在
+            # 失败详情里逐条列出（那里可滚动），这里只留一行指路。
+            rest = len(problems) - len(shown)
+            if rest > 0:
+                tk.Label(host, text=f"另有 {rest} 个地址异常，详见下方失败详情",
+                         bg=self.colors["panel"], fg=self.colors["muted"],
+                         font=fonts()["caption"], anchor="w").grid(
+                    row=len(shown), column=0, sticky="w", pady=(2, 0))
             urls = [st.url for st in states if st.status in ("运行中", "无响应")]
             self.v_url.set("  ".join(urls) if urls else "—")
+        self._status_rows_count = len(shown)
+        if not shown:
+            # Tk 不会因为子控件被销毁而缩小父 Frame 的请求高度（pack / grid 都一样，
+            # 实测 5 行 125px 销毁后仍是 125）。显式给一个 1px 高度把旧值顶掉，
+            # 否则服务一停，「服务状态」卡片会留一大块空白、日志区也回不来。
+            try:
+                host.configure(height=1)
+            except Exception:  # noqa: BLE001 - 桩环境
+                pass
         self._refresh_addr_list()
 
     # ---------------- 浏览器 / 剪贴板 ----------------
@@ -986,10 +1016,24 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
             self.detail_text.delete("1.0", "end")
             self.detail_text.insert("1.0", text)
             self.detail_text.configure(state="disabled")
+            # 高度按内容伸缩（3–6 行）：固定 3 行时多地址失败只看得见前三条，
+            # 后面的连滚动条都没有，用户会以为只失败了三个。
+            lines = max(1, text.count("\n") + 1)
+            shown = max(DETAIL_MIN_LINES, min(DETAIL_MAX_LINES, lines))
+            self.detail_text.configure(height=shown)
+            if lines > shown:
+                self.detail_vsb.grid()
+            else:
+                self.detail_vsb.grid_remove()
             if force_expand:
                 self.detail_expanded = True
             self.detail_holder.grid()
             self._render_detail_body()
+            try:
+                # 滚动复位属于"锦上添花"，失败也不能挡住详情区显示
+                self.detail_text.yview_moveto(0)
+            except Exception:  # noqa: BLE001
+                pass
         except Exception:
             pass
 

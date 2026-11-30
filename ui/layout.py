@@ -261,7 +261,10 @@ class MainLayoutMixin:
                                       fill=DARK["well"], border=None, radius=8,
                                       autoheight=True)
         detail_surface.grid(row=0, column=0, sticky="ew")
-        self.detail_text = tk.Text(detail_surface.body, height=3, width=1,
+        surface_body = detail_surface.body
+        surface_body.columnconfigure(0, weight=1)
+        surface_body.rowconfigure(0, weight=1)
+        self.detail_text = tk.Text(surface_body, height=3, width=1,
                                    wrap="word", relief="flat", borderwidth=0,
                                    font=fonts()["caption"],
                                    bg=DARK["well"], fg="#e5e5e7",
@@ -269,8 +272,16 @@ class MainLayoutMixin:
                                    selectbackground=DARK["accent"],
                                    selectforeground=DARK["accent_fg"],
                                    padx=SPACE["sm"], pady=SPACE["xs"])
-        self.detail_text.pack(fill="both", expand=True)
+        self.detail_text.grid(row=0, column=0, sticky="nsew")
         self.detail_text.configure(state="disabled")
+        # 多地址同时失败时原因会有十几行：3 行固定高度会把后面的直接截掉，
+        # 配一个与日志区同款的细滚动条，按需显示（不需要时 grid_remove，不占宽度）
+        self.detail_vsb = RoundScrollbar(surface_body, orient="vertical",
+                                         command=self.detail_text.yview,
+                                         thickness=8)
+        self.detail_vsb.grid(row=0, column=1, sticky="ns")
+        self.detail_vsb.grid_remove()
+        self.detail_text.configure(yscrollcommand=self.detail_vsb.set)
         self.detail_holder.grid_remove()
         self.detail_expanded = True
 

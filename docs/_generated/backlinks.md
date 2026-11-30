@@ -23,11 +23,13 @@ related: []
 | `docs.usage` | [中文 .bat 存成 UTF-8 会被 cmd 逐行当命令执行](../问题记录/问题：UTF-8编码的中文bat被cmd当成命令执行.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：UTF-8编码的中文bat被cmd当成命令执行.md` |
 | `docs.usage` | [圆角卡片锁死内容高度，动态行被卡片下边缘裁掉](../问题记录/问题：圆角卡片锁死内容高度导致动态行被裁切.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：圆角卡片锁死内容高度导致动态行被裁切.md` |
 | `docs.usage` | [子进程继承 bootloader 的 DLL 搜索路径，外部 dufs.exe 起不来](../问题记录/问题：子进程继承DLL搜索路径导致dufs无法启动.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：子进程继承DLL搜索路径导致dufs无法启动.md` |
+| `docs.usage` | [销毁子控件后父 Frame 的请求高度不会缩回](../问题记录/问题：销毁子控件后父容器请求高度不缩回.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：销毁子控件后父容器请求高度不缩回.md` |
 | `docs.usage` | [弹窗写死尺寸，新增控件后底部被裁掉](../问题记录/问题：弹窗内容超出固定尺寸被裁切.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：弹窗内容超出固定尺寸被裁切.md` |
 | `docs.usage` | [启动线程未收口时，退出事件提前放出配置控件](../问题记录/问题：启动未收口时退出事件提前放出配置控件.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：启动未收口时退出事件提前放出配置控件.md` |
 | `docs.usage` | [日志队列无界，高频请求下内存无界增长](../问题记录/问题：日志队列无界导致内存增长.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：日志队列无界导致内存增长.md` |
 | `docs.usage` | [端口被占也去「去皮肤重试」，把别人的监听当成启动成功](../问题记录/问题：端口被占时去皮肤重试把别人的监听当成启动成功.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：端口被占时去皮肤重试把别人的监听当成启动成功.md` |
 | `docs.usage` | [spec 文件里没有 OS 全局变量，写了就 NameError 中断打包](../问题记录/问题：spec文件里OS变量未定义导致打包中断.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：spec文件里OS变量未定义导致打包中断.md` |
 | `docs.usage` | [ttk 下拉弹层与勾选框的配色不吃 ttk.Style](../问题记录/问题：ttk下拉列表与复选框在深色下不可见.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：ttk下拉列表与复选框在深色下不可见.md` |
+| `pitfall.canvas-card-height-pinned` | [销毁子控件后父 Frame 的请求高度不会缩回](../问题记录/问题：销毁子控件后父容器请求高度不缩回.md) | see-also | `docs/问题记录/问题：销毁子控件后父容器请求高度不缩回.md` |
 | `pitfall.dialog-fixed-size` | [圆角卡片锁死内容高度，动态行被卡片下边缘裁掉](../问题记录/问题：圆角卡片锁死内容高度导致动态行被裁切.md) | see-also | `docs/问题记录/问题：圆角卡片锁死内容高度导致动态行被裁切.md` |
 | `pitfall.exit-event-during-start` | [端口被占也去「去皮肤重试」，把别人的监听当成启动成功](../问题记录/问题：端口被占时去皮肤重试把别人的监听当成启动成功.md) | see-also | `docs/问题记录/问题：端口被占时去皮肤重试把别人的监听当成启动成功.md` |

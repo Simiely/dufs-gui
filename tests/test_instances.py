@@ -146,6 +146,48 @@ class InstanceManagerTest(unittest.TestCase):
         self.assertFalse([line for line in logs if "重试" in line],
                          "端口冲突不应出现「尝试不带网页皮肤重试」")
 
+    def test_spawn_failure_is_not_retried_without_skin(self):
+        """进程根本没起来（exe 缺失/无权限）也不要换皮肤重试。"""
+
+        class CannotStart(FakeDufsProcess):
+            def start(self, binary, args, cwd=None):
+                raise OSError("拒绝访问")
+
+        cfg = ServerConfig(share_path=self.tmp.name, port=5055, custom_ui=True,
+                           binds=["127.0.0.1", "10.4.240.16"])
+        group = build_launch_plans(cfg, binary=sys.executable, diagnose_skin=False)
+        manager = self._manager(CannotStart)
+        manager.start(sys.executable, group.plans, self.labels,
+                      probe=lambda port, host: False)
+
+        for state in manager.states:
+            self.assertEqual(state.status, "失败")
+            self.assertFalse(state.retry_skin)
+            self.assertIn("拒绝访问", state.detail)
+
+        logs = []
+        while not manager.log_queue.empty():
+            kind, payload = manager.log_queue.get_nowait()
+            if kind == "log":
+                logs.append(payload)
+        self.assertFalse([line for line in logs if "重试" in line],
+                         "spawn 失败不应触发皮肤降级重试")
+
+    def test_summary_is_logged_by_ui_only(self):
+        """汇总文案只在界面层记一次，manager 不再重复投递到日志队列。"""
+        fake = type("Fake", (FakeDufsProcess,), {"fail_binds": {"10.4.240.16"}})
+        manager = self._manager(fake)
+        summary = manager.start(sys.executable, self.group.plans, self.labels)
+        self.assertIn("2 个中 1 个已启动", summary)
+
+        logs = []
+        while not manager.log_queue.empty():
+            kind, payload = manager.log_queue.get_nowait()
+            if kind == "log":
+                logs.append(payload)
+        self.assertFalse([line for line in logs if "个中" in line],
+                         "汇总行由 _on_start_done 统一记，manager 不应再记一次")
+
     def test_wait_ready_rejects_foreign_listener(self):
         """端口能连上但 dufs 已死：不能判定为就绪。
 

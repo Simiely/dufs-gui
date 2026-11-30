@@ -200,6 +200,36 @@ def main() -> int:
         pump(gui, 0.4)
         check("清空状态后卡片回到最小高度",
               panel.winfo_height() < tall, str(panel.winfo_height()))
+        baseline = panel.winfo_height()
+
+        # 3b) 地址很多：状态行封顶、详情可滚动、清空后能缩回基线
+        gui.manager.states = [
+            InstanceState(bind=f"10.0.0.{i}", label=f"网卡 {i}",
+                          url=f"http://10.0.0.{i}:5000/", port=5000,
+                          status="失败", detail="Error: Failed to bind 127.0.0.1:5000")
+            for i in range(1, 11)
+        ]
+        gui.v_status.set("启动失败 · 10 个失败")
+        gui._render_status_rows()
+        gui._update_detail_area(force_expand=True)
+        pump(gui, 0.7)
+        shot(gui, "03b-many-failures")
+        check("状态行封顶，不把日志挤没",
+              gui._status_rows_count <= appmod.MAX_STATUS_ROWS
+              and panel.winfo_height() >= body.winfo_reqheight(),
+              f"rows={gui._status_rows_count} panel={panel.winfo_height()} "
+              f"req={body.winfo_reqheight()}")
+        check("失败详情按内容封顶并可滚动",
+              int(gui.detail_text.cget("height")) == appmod.DETAIL_MAX_LINES
+              and bool(gui.detail_vsb.winfo_ismapped()),
+              f"height={gui.detail_text.cget('height')} vsb={gui.detail_vsb.winfo_ismapped()}")
+        gui.manager.states = []
+        gui._render_status_rows()
+        gui._update_detail_area()
+        pump(gui, 0.6)
+        check("十条失败清空后回到基线高度",
+              abs(panel.winfo_height() - baseline) <= 1,
+              f"{panel.winfo_height()} vs {baseline}")
 
         # 4) 网卡弹窗：真实刷新到空态，「确定」必须置灰（R-03 回归）
         from ui import dialog as dialogs

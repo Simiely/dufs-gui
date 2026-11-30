@@ -442,6 +442,9 @@ class Text(Widget):
     def yview(self, *_a):
         return None
 
+    def yview_moveto(self, *_a):
+        pass
+
     def xview(self, *_a):
         return None
 

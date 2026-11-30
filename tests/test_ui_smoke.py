@@ -532,6 +532,72 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(fixed._item_opts[fixed._win].get("height"), 180 - 2 * fixed._inset,
                          "expand 卡片必须撑满格子，否则日志区留白")
 
+    def test_start_summary_logged_once(self):
+        """部分失败时汇总只记一行：重复的汇总会让人以为启动了两次。"""
+        from core.instances import InstanceState
+
+        self.gui.manager.states = [
+            InstanceState(bind="127.0.0.1", label="仅本机",
+                          url="http://127.0.0.1:5000/", port=5000, status="运行中"),
+            InstanceState(bind="10.0.0.9", label="以太网",
+                          url="http://10.0.0.9:5000/", port=5000,
+                          status="失败", detail="端口 5000 已被占用"),
+        ]
+        self.gui._starting = True
+        with mock.patch.object(self.gui, "_log") as log:
+            self.gui._on_start_done("2 个中 1 个已启动，1 个失败：10.0.0.9（端口 5000 已被占用）")
+        lines = [c.args[0] for c in log.call_args_list]
+        self.assertEqual(
+            sum(1 for line in lines if line.startswith("2 个中 1 个已启动")), 1,
+            f"汇总应只出现一次，实际：{lines}")
+        self.assertTrue(any("端口 5000 已被占用" in line for line in lines),
+                        "每地址的失败原因仍要保留")
+
+    def test_status_rows_capped_and_collapsed(self):
+        """地址多时状态行封顶，清空后必须能缩回（Tk 不会自己缩）。"""
+        from core.instances import InstanceState
+
+        self.gui.manager.states = [
+            InstanceState(bind=f"10.0.0.{i}", label=f"网卡 {i}",
+                          url=f"http://10.0.0.{i}:5000/", port=5000,
+                          status="失败", detail="端口被占用") for i in range(10)]
+        self.gui._render_status_rows()
+        self.assertEqual(self.gui._status_rows_count, app_module.MAX_STATUS_ROWS,
+                         "状态行超过上限应被截断，否则会把运行日志挤没")
+
+        self.gui.manager.states = []
+        self.gui._render_status_rows()
+        self.assertEqual(self.gui._status_rows_count, 0)
+        # 销毁子控件不会让父 Frame 的请求高度缩小，必须显式顶掉旧值
+        self.assertEqual(self.gui.status_rows_host.cget("height"), 1,
+                         "状态清空后要显式收口，否则卡片留一大块空白")
+
+    def test_detail_height_follows_failure_count(self):
+        """失败详情高度随条数伸缩，超出上限给滚动条。"""
+        from core.instances import InstanceState
+
+        def failed(n):
+            return [InstanceState(bind=f"10.0.0.{i}", label=f"网卡 {i}",
+                                  url="http://10.0.0.1:5000/", port=5000,
+                                  status="失败", detail="端口被占用") for i in range(n)]
+
+        self.gui.manager.states = failed(2)
+        self.gui._update_detail_area()
+        self.assertEqual(int(self.gui.detail_text.cget("height")),
+                         app_module.DETAIL_MIN_LINES)
+        self.assertFalse(self.gui.detail_vsb.winfo_ismapped(),
+                         "两行原因不需要滚动条")
+
+        self.gui.manager.states = failed(10)
+        self.gui._update_detail_area()
+        self.assertEqual(int(self.gui.detail_text.cget("height")),
+                         app_module.DETAIL_MAX_LINES)
+        self.assertTrue(self.gui.detail_vsb.winfo_ismapped(),
+                        "十行原因超出上限时必须有滚动条，否则后几条看不见")
+
+        self.gui.manager.states = []
+        self.gui._update_detail_area()
+
     def test_failure_detail_hidden_until_error(self):
         from core.instances import InstanceState
 
