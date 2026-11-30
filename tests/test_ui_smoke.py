@@ -915,6 +915,33 @@ class UiSmokeTest(unittest.TestCase):
         finally:
             win.destroy()
 
+    def test_bind_dialog_refresh_from_empty_state(self):
+        """空态刷新出网卡、再刷回空态：列表与窗口高度都要跟着收放。"""
+        from core.netif import NetIf
+
+        nic = NetIf("USB 网卡", "192.168.7.9", 4, "ethernet", True)
+        state = {"items": []}
+        win = app_module.dialogs.build_bind_window(
+            self.gui, [NetIf("蓝牙", "", 4, "virtual", False)], [],
+            lister=lambda: state["items"])
+        try:
+            self.assertTrue(win._binds_empty)
+            state["items"] = [nic]
+            win.binds_refresh()
+            self.assertFalse(win._binds_empty)
+            self.assertEqual([it.address for it in win.binds_list.items],
+                             ["192.168.7.9"])
+            self.assertEqual(win._binds_rows, 1)
+
+            state["items"] = []
+            win.binds_refresh()
+            self.assertTrue(win._binds_empty)
+            self.assertEqual(win._binds_rows, 0)
+            self.assertEqual(win._binds_size[1], app_module.dialogs.BIND_CHROME_H)
+            self.assertEqual(win.binds_ok_button._state, "disabled")
+        finally:
+            win.destroy()
+
     def test_open_binds_syncs_refreshed_items(self):
         """弹窗刷新出的网卡要回写到主窗模型，否则新网卡勾了也白勾。"""
         from core.netif import NetIf
