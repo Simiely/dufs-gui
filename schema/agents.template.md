@@ -1,6 +1,6 @@
 # AGENTS.md · dufs-gui 项目规则
 
-> 📌 **文档基线**：2026-11-30（`5ec95db`）—— 多网卡地址操作改为按行提供（打开/复制/二维码，v1.8.0）
+> 📌 **文档基线**：2026-11-30（`864dfd3`）—— 全面审核：清死代码、收敛地址真源、加固退出与队列心跳（v1.8.1）
 > 更新文档/代码后请更新此行（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 >
 > 本文件由 `tools/repo-kit/generate.py` 从 [`schema/agents.template.md`](schema/agents.template.md)
