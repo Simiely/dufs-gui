@@ -37,7 +37,11 @@ class AddressList(tk.Canvas):
         self.bind("<Button-1>", self._on_click)
 
     def set_rows(self, rows: Iterable[tuple[str, str, str]]) -> None:
-        self._rows = list(rows)
+        """内容没变就不重绘：地址行由一串 Canvas 图形拼成，重建不便宜。"""
+        new = list(rows)
+        if new == self._rows:
+            return
+        self._rows = new
         self._redraw()
 
     # ---------------- 绘制 ----------------

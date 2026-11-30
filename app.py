@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import queue
 import subprocess
+import threading
 import time
 import tkinter as tk
 import webbrowser
@@ -36,6 +37,13 @@ from ui.layout import MainLayoutMixin
 
 #: 仍代表本轮共享的状态；「已停止」之后界面统一回到配置里的地址
 LIVE_STATUS = frozenset({"运行中", "无响应", "启动中", "失败", "已退出"})
+
+#: 日志区保留的最大行数；超出后按 TRIM_CHUNK 批量裁剪，避免每行都删一次
+MAX_LOG_LINES = 2000
+TRIM_CHUNK = 400
+
+#: 单次启动等待每个地址就绪的最长时间（多地址并行，不叠加）
+START_WAIT = 8.0
 
 
 def normalize_share_path(raw: str) -> Path:
@@ -118,6 +126,12 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         self.adv_win: tk.Toplevel | None = None
         self._adv_canvas: tk.Canvas | None = None
         self.config_widgets: list[tk.Widget] = []
+        #: 启动在后台线程进行；这两个字段只在 Tk 主线程读写
+        self._starting = False
+        self._start_cfg: ServerConfig | None = None
+        self._start_thread: threading.Thread | None = None
+        #: 日志区已写入的行数（含换行）与「是否跟随底部」的依据
+        self._log_lines = 0
 
         self._build_vars()
         timing.mark("vars_ready")
@@ -510,6 +524,9 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         self._log(f"已更换 dufs：{info.path}")
 
     def _refresh_preview(self) -> None:
+        if getattr(self, "_preview_suspended", False):
+            # 载入配置期间由 load_to_form 统一收口，避免二十多次重复重建
+            return
         cfg = self.current_config()
         if not self.manager.running:
             binds = cfg.effective_binds()
@@ -618,6 +635,9 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
                 if item.address}
 
     def _start(self) -> None:
+        """预检与参数准备在主线程完成，进程拉起交给 ``_start_worker``。"""
+        if self._starting:
+            return
         cfg = self.current_config()
         if not cfg.effective_binds():
             # 不弹窗：状态栏给一行提示即可
@@ -678,9 +698,53 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         for plan in group.plans:
             self._log(f"[命令] {plan.bind}:{plan.port}  {plan.command}")
 
+        # 真正的拉起放到后台线程：每个地址最长等 START_WAIT 秒，多地址失败还会
+        # 逐个降级重试，同步执行会把窗口冻住十几秒（连「启动中」都画不出来）。
+        self._start_cfg = cfg
+        self._begin_starting()
+        self._start_thread = threading.Thread(
+            target=self._start_worker,
+            args=(info.path, tuple(group.plans), self._current_labels()),
+            name="dufs-start", daemon=True)
+        self._start_thread.start()
+
+    def _begin_starting(self) -> None:
+        """进入「启动中」：先给反馈并锁住配置，再把启动交给后台线程。"""
+        self._starting = True
         self._stop_health()
-        summary = self.manager.start(
-            info.path, group.plans, self._current_labels(), wait=8)
+        self.v_status.set("启动中…")
+        self._set_status_color("warn")
+        self._set_config_enabled(False)
+        self.btn_start.configure(state="disabled")
+        self.btn_stop.configure(state="disabled")
+        try:
+            # 先把「启动中…」画到屏幕上，再去等进程；否则首帧仍是旧状态
+            self.update_idletasks()
+        except Exception:  # noqa: BLE001 - 窗口正在销毁时忽略
+            pass
+
+    def _start_worker(self, binary, plans, labels) -> None:
+        """后台线程：只碰 manager 与队列，不碰任何 Tk 控件。
+
+        结果统一用 ``("start_done", 汇总文案)`` 回传，由主线程的
+        ``_drain_queues`` 接手后续界面动作。
+        """
+        try:
+            summary = self.manager.start(binary, plans, labels, wait=START_WAIT)
+        except Exception as e:  # noqa: BLE001 - 线程里的异常会静默消失
+            summary = f"启动异常：{type(e).__name__}: {e}"
+            self.log_queue.put(("log", summary))
+        self.log_queue.put(("start_done", summary))
+
+    def _on_start_done(self, summary: str) -> None:
+        """主线程：启动线程结束后收口状态、按钮、保存与健康检查。"""
+        if not self._starting:
+            return
+        self._starting = False
+        self._start_thread = None
+        cfg = self._start_cfg or self.current_config()
+        self._start_cfg = None
+
         self._render_status_rows()
         running = len(self.manager.running_states)
         total = len(self.manager.states)
@@ -911,16 +975,33 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
             pass
 
     # ---------------- 日志 ----------------
+    def _log_at_bottom(self) -> bool:
+        """日志区当前是否停在底部（决定新日志要不要把视图拽下去）。"""
+        try:
+            return self.log_text.yview()[1] >= 0.999
+        except Exception:  # noqa: BLE001 - 桩环境或窗口销毁时按"跟随"处理
+            return True
+
     def _log(self, line: str) -> None:
+        """追加一行日志：超过上限批量裁剪，且不打断正在上翻查看的用户。"""
         ts = time.strftime("%H:%M:%S")
+        follow = self._log_at_bottom()
         self.log_text.configure(state="normal")
         self.log_text.insert("end", f"[{ts}] {line}\n")
-        self.log_text.see("end")
+        self._log_lines += line.count("\n") + 1
+        if self._log_lines > MAX_LOG_LINES:
+            # 一次多删一点，把裁剪成本摊到很多行上（每行都删会明显卡）
+            drop = self._log_lines - MAX_LOG_LINES + TRIM_CHUNK
+            self.log_text.delete("1.0", f"{drop + 1}.0")
+            self._log_lines -= drop
+        if follow:
+            self.log_text.see("end")
         self.log_text.configure(state="disabled")
 
     def _clear_log(self) -> None:
         self.log_text.configure(state="normal")
         self.log_text.delete("1.0", "end")
+        self._log_lines = 0
         self.log_text.configure(state="disabled")
 
     def _export_log(self) -> None:
@@ -939,9 +1020,13 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
 
     # ---------------- 队列与关闭 ----------------
     def _drain_queues(self) -> None:
+        # 单次最多处理这么多条：dufs 在大量请求时会把日志灌满队列，
+        # 一次啃完整条队列会让界面长时间不响应。
+        budget = 400
         try:
-            while True:
+            while budget > 0:
                 kind, payload = self.log_queue.get_nowait()
+                budget -= 1
                 if kind == "log":
                     self._log(payload)
                 elif kind in ("health_ok", "health_fail"):
@@ -949,6 +1034,8 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
                     self._on_health(kind, bind, detail or str(payload))
                 elif kind == "exit":
                     self._on_instance_exit(str(payload or ""))
+                elif kind == "start_done":
+                    self._on_start_done(str(payload or ""))
         except queue.Empty:
             pass
 
@@ -1015,11 +1102,17 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
             self._log(f"[{state.display}] dufs 进程已退出，其余地址仍在运行")
 
     def on_close(self) -> None:
-        if self.manager.running:
+        if self._starting:
+            if not dialogs.ask_yes_no(self, "退出",
+                                      "服务正在启动，退出会中止本次启动，确定吗？",
+                                      ok_text="退出", destructive=True):
+                return
+        elif self.manager.running:
             if not dialogs.ask_yes_no(self, "退出",
                                       "服务正在运行，退出将停止共享，确定吗？",
                                       ok_text="退出", destructive=True):
                 return
+        self._start_cfg = None
         self.manager.stop()
         self._stop_health()
         self._save()

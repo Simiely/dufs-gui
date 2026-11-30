@@ -15,6 +15,9 @@ class FormStateMixin:
 
     # ---------------- 变量 ----------------
     def _build_vars(self) -> None:
+        #: 载入配置时挂起预览：二十多个变量逐个 set 会各自触发一次
+        #: _refresh_preview（重建地址行），载入结束统一刷新一次即可。
+        self._preview_suspended = False
         self.v_path = tk.StringVar(value="")
         # 监听地址是勾选列表（self.bindlist）；这里保留待应用的选择用于加载配置
         self._pending_binds: list[str] = []
@@ -103,6 +106,15 @@ class FormStateMixin:
         )
 
     def load_to_form(self, cfg: ServerConfig) -> None:
+        """把配置写回界面；过程中挂起预览，结束后只刷新一次。"""
+        self._preview_suspended = True
+        try:
+            self._load_fields(cfg)
+        finally:
+            self._preview_suspended = False
+            self._refresh_preview()
+
+    def _load_fields(self, cfg: ServerConfig) -> None:
         self.v_path.set(cfg.share_path)
         self._pending_binds = cfg.effective_binds()
         bindlist = getattr(self, "bindlist", None)

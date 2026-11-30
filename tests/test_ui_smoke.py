@@ -7,6 +7,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -22,6 +23,24 @@ tk_stub.install()
 import app as app_module  # noqa: E402
 from core import dufsbin  # noqa: E402
 from core.netutil import find_free_port  # noqa: E402
+
+
+def wait_start_done(gui, timeout: float = 20.0) -> None:
+    """等后台启动线程结束，并把 ``start_done`` 事件交给主线程处理器。
+
+    真实 Tk 里由 ``after`` 轮询 ``_drain_queues`` 完成；测试没有事件循环，
+    这里手动驱动一遍，保证断言看到的是"启动收口之后"的界面状态。
+    """
+    thread = getattr(gui, "_start_thread", None)
+    if thread is not None:
+        thread.join(timeout)
+    deadline = time.monotonic() + timeout
+    while getattr(gui, "_starting", False) and time.monotonic() < deadline:
+        gui._drain_queues()
+        if not gui._starting:
+            break
+        time.sleep(0.01)
+    gui._drain_queues()
 
 
 class UiSmokeTest(unittest.TestCase):
@@ -134,6 +153,93 @@ class UiSmokeTest(unittest.TestCase):
         self.assertNotEqual(before, after)
         self.gui.bindlist.set_selection(["127.0.0.1"])
 
+    def test_start_returns_before_process_ready(self):
+        """启动线程还没结束时，_start 必须已经返回、界面进入「启动中」。
+
+        以前 manager.start 是在 Tk 主线程里同步执行的，多地址失败还要逐个
+        降级重试，窗口会冻住十几秒——这条用例把这个行为钉死。
+        """
+        import threading
+
+        gate = threading.Event()
+        entered = threading.Event()
+
+        def slow_start(*_a, **_kw):
+            entered.set()
+            gate.wait(10)
+            self.gui.manager.states = []
+            return "汇总"
+
+        with tempfile.TemporaryDirectory() as td:
+            self.gui.v_path.set(td)
+            self.gui.v_port.set(str(find_free_port(5400)))
+            self.gui.bindlist.set_selection(["127.0.0.1"])
+            original = self.gui.manager.start
+            self.gui.manager.start = slow_start
+            try:
+                with mock.patch.object(dufsbin, "ensure_dufs",
+                                       return_value=Path(sys.executable)):
+                    started_at = time.monotonic()
+                    self.gui._start()
+                    elapsed = time.monotonic() - started_at
+                self.assertTrue(entered.wait(10), "后台线程应已开始启动")
+                self.assertLess(elapsed, 2.0, "_start 不应阻塞等待进程就绪")
+                self.assertTrue(self.gui._starting)
+                self.assertEqual(self.gui.v_status.get(), "启动中…")
+                self.assertEqual(self.gui.btn_start["state"], "disabled")
+                self.assertEqual(self.gui.btn_stop["state"], "disabled")
+            finally:
+                gate.set()
+                wait_start_done(self.gui)
+                self.gui.manager.start = original
+                self.gui.bindlist.set_selection(["127.0.0.1"])
+
+        self.assertFalse(self.gui._starting)
+        self.assertEqual(self.gui.v_status.get(), "启动失败",
+                         "没有任何实例启动成功时应落到失败态")
+        self.assertEqual(self.gui.btn_start["state"], "normal",
+                         "启动失败后必须允许重试")
+
+    def test_load_to_form_refreshes_preview_once(self):
+        """载入配置只在最后刷新一次预览，不跟着每个字段各刷一遍。"""
+        import dataclasses
+
+        calls = []
+        original = self.gui._refresh_addr_list
+        self.gui._refresh_addr_list = lambda: calls.append(1)
+        try:
+            cfg = dataclasses.replace(self.gui.current_config(), port=5099)
+            self.gui.load_to_form(cfg)
+        finally:
+            self.gui._refresh_addr_list = original
+        self.assertEqual(len(calls), 1, "load_to_form 应只触发一次预览刷新")
+        self.assertEqual(self.gui.v_port.get(), "5099")
+
+    def test_addr_list_skips_identical_rows(self):
+        """地址行内容没变就不重绘（每行是一串 Canvas 图形）。"""
+        redraws = []
+        original = self.gui.addr_list._redraw
+        self.gui.addr_list._redraw = lambda: redraws.append(1)
+        try:
+            rows = [("http://127.0.0.1:5000/", "以太网", "预览")]
+            self.gui.addr_list.set_rows(rows)
+            self.gui.addr_list.set_rows(list(rows))
+            self.gui.addr_list.set_rows([("http://127.0.0.1:5001/", "以太网", "预览")])
+        finally:
+            self.gui.addr_list._redraw = original
+        self.assertEqual(len(redraws), 2, "重复内容不应触发重绘")
+
+    def test_log_lines_are_capped(self):
+        """长时间共享时日志区必须有上限，否则 Text 会越用越慢。"""
+        self.gui._clear_log()
+        self.assertEqual(self.gui._log_lines, 0)
+        for i in range(app_module.MAX_LOG_LINES + 120):
+            self.gui._log(f"第 {i} 行")
+        self.assertLessEqual(self.gui._log_lines, app_module.MAX_LOG_LINES,
+                             "日志行数超过上限后应被裁剪")
+        self.assertGreater(self.gui._log_lines, 0)
+        self.gui._clear_log()
+
     def test_start_stop_flow(self):
         """用一个会真正监听端口的假 dufs，跑通开启→运行→停止全流程。
 
@@ -170,6 +276,7 @@ class UiSmokeTest(unittest.TestCase):
             with mock.patch.object(dufsbin, "ensure_dufs",
                                    return_value=Path(sys.executable)):
                 self.gui.btn_start.invoke()
+                wait_start_done(self.gui)
                 self.assertTrue(self.gui.proc.running, "服务应处于运行状态")
                 self.assertTrue(self.gui.v_status.get().startswith("运行中"))
                 self.assertTrue(self.gui.v_url.get().endswith("/files/"))
@@ -426,6 +533,7 @@ class UiSmokeTest(unittest.TestCase):
                 with mock.patch.object(dufsbin, "ensure_dufs",
                                        return_value=Path(sys.executable)):
                     self.gui._start()
+                    wait_start_done(self.gui)
             finally:
                 self.gui._log = orig_log
                 self.gui.manager.start = orig_start
@@ -816,6 +924,7 @@ class SkinFallbackPersistenceTest(unittest.TestCase):
         self.gui.v_port.set(find_free_port(5200))
         self.gui.v_custom_ui.set(True)
         self.gui._start()
+        wait_start_done(self.gui)
 
         self.assertEqual(len(self.calls), 2, "应发生一次带皮肤启动 + 一次降级重试")
         self.assertIn("--assets", self.calls[0])

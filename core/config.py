@@ -202,7 +202,10 @@ class ServerConfig:
         host = self._host_for(bind)
         if host in ("0.0.0.0", "::", ""):
             from .netutil import local_ips
-            return local_ips()[0] if local_ips() else "127.0.0.1"
+            # 只枚举一次：local_ips() 内含 UDP 探测 + getaddrinfo，
+            # 每次生成 URL 调两遍是纯浪费
+            ips = local_ips()
+            return ips[0] if ips else "127.0.0.1"
         return host
 
     def probe_host(self, bind: str | None = None) -> str:

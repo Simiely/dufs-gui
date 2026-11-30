@@ -180,10 +180,17 @@ class VersionTest(unittest.TestCase):
         self.assertIn("VS_VERSION", spec, "spec 应写入 Windows 版本资源")
 
     def test_docs_mention_current_version(self):
+        """README「版本」一节必须跟着 APP_VERSION 走；产物名只写占位符。
+
+        文档里不写死产物名（AGENTS「版本管理」）：`dist\\DufsGui-v<版本>.exe`
+        是固定写法，发版时不需要改多份文档；当前版本号只在 README 版本一节出现。
+        使用指南刻意不带版本号，所以这里不再断言它。
+        """
         readme = (REPO / "README.md").read_text(encoding="utf-8")
-        guide = (REPO / "docs" / "使用指南.md").read_text(encoding="utf-8")
-        self.assertIn(f"DufsGui-v{core_pkg.APP_VERSION}.exe", readme)
-        self.assertIn(f"v{core_pkg.APP_VERSION}", guide)
+        self.assertIn(f"v{core_pkg.APP_VERSION}", readme,
+                      f"README 版本一节缺少当前版本 v{core_pkg.APP_VERSION}")
+        self.assertIn("DufsGui-v<版本>.exe", readme,
+                      "README 的产物名应使用 v<版本> 占位，不要写死版本号")
 
 
 class ConfigTest(unittest.TestCase):
