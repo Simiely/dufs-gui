@@ -1,6 +1,6 @@
 # AGENTS.md · dufs-gui 项目规则
 
-> 📌 **文档基线**：2026-11-30（`864dfd3`）—— 全面审核：清死代码、收敛地址真源、加固退出与队列心跳（v1.8.1）
+> 📌 **文档基线**：2026-11-30（`eea4039`）—— 全面审核：清死代码、收敛地址真源、加固退出与队列心跳（v1.8.1）
 > 更新文档/代码后请更新此行（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 >
 > 本文件由 `tools/repo-kit/generate.py` 从 [`schema/agents.template.md`](schema/agents.template.md)
