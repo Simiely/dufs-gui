@@ -25,8 +25,9 @@
 
 ### 减少重复刷新
 
-- `load_to_form()` 载入配置时挂起预览刷新，结束时统一刷一次。原先 20 多个变量逐个 `set`
-  会各触发一次 `_refresh_preview()`，每次都要重建地址行（配置方案切换与启动回填都走这条路）。
+- `load_to_form()` 载入配置时挂起预览刷新，结束时统一刷一次。原先十多个带 trace 的变量
+  逐个 `set` 会各触发一次 `_refresh_preview()`，每次都重建地址行（配置方案切换与启动回填
+  都走这条路）。
 - `AddressList.set_rows()` 内容未变时不重绘：地址行是一串 Canvas 图形，重复重建没有意义。
 - `ServerConfig.display_host()` 原先写成 `local_ips()[0] if local_ips() else …`，
   每次生成 URL 都做两遍「UDP 探测 + `getaddrinfo`」，改为只枚举一次。

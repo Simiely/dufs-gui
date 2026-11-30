@@ -15,7 +15,7 @@ class FormStateMixin:
 
     # ---------------- 变量 ----------------
     def _build_vars(self) -> None:
-        #: 载入配置时挂起预览：二十多个变量逐个 set 会各自触发一次
+        #: 载入配置时挂起预览：十多个带 trace 的变量逐个 set 会各自触发一次
         #: _refresh_preview（重建地址行），载入结束统一刷新一次即可。
         self._preview_suspended = False
         self.v_path = tk.StringVar(value="")
