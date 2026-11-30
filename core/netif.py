@@ -11,7 +11,7 @@ import ctypes
 import ipaddress
 import os
 import socket
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 # ---------- 排序权重（数字越小越靠前） ----------
 RANK_PHYSICAL = 0

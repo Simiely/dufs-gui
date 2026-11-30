@@ -117,7 +117,10 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
 
         self.colors: dict[str, str] = dict(DARK)
 
-        self.log_queue: queue.Queue = queue.Queue()
+        #: 日志队列有界：dufs 高频请求时生产远快于消费，无界队列只会涨内存。
+        #: 诊断行由 DufsProcess._emit_log 在打满时丢弃；控制事件（exit /
+        #: start_done / health）用阻塞投递，不丢。4000 ≈ 1.5s 的消费积压。
+        self.log_queue: queue.Queue = queue.Queue(maxsize=4000)
         self.runtime = DufsRuntime(self.log_queue)
         self.runtime.locate()
         timing.mark("runtime_located")
@@ -674,7 +677,12 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
                 p = filedialog.askopenfilename(title="选择 dufs.exe")
                 if not p:
                     return
-                info = self.runtime.adopt(p)
+                try:
+                    info = self.runtime.adopt(p)
+                except OSError as e:
+                    # 选错文件 / 无写权限：给一行人话，别让异常走 crashlog 弹窗
+                    dialogs.show_error(self, "无法使用", f"{p}\n\n{e}")
+                    return
             else:
                 return
 
@@ -1090,6 +1098,10 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
             state.status = "已退出"
             state.detail = "进程已退出"
         self._render_status_rows()
+        if self._starting:
+            # 启动线程还没收口：这里只记状态，按钮/配置控件由 _on_start_done
+            # 统一定格——提前放出来会让用户在「启动中」时编辑配置。
+            return
         if not self.manager.running:
             self._stop_health()
             if self.manager.failed_states():

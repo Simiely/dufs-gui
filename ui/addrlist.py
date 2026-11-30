@@ -165,7 +165,6 @@ class AddressList(tk.Canvas):
         idx = self._row_at(event.y)
         if idx < 0:
             return
-        row = self._pills[idx]
         url = self._rows[idx][0]
         if self._on_copy:
             self._on_copy(url)

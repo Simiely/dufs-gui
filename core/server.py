@@ -235,6 +235,35 @@ class DufsProcess:
         self.prefix = prefix
         self.tag = tag
         self.recent: deque[str] = deque(maxlen=self.RECENT_MAX)
+        #: 队列打满时被丢弃的诊断行数；恢复后补一条说明
+        self._dropped = 0
+
+    def _emit_log(self, line: str) -> None:
+        """投递一行诊断日志。
+
+        队列有界（防内存无界增长），打满时**直接丢弃诊断行**：dufs 在高频
+        请求下每请求一行日志，消费端 150ms 一拍，极端情况下生产远快于消费。
+        丢日志不影响功能——失败定位用的 recent 队列独立维护，始终完整。
+        """
+        try:
+            if self._dropped:
+                self.log_queue.put_nowait(
+                    ("log", f"{self.prefix}（队列过载，已丢弃 {self._dropped} 行日志）"))
+                self._dropped = 0
+            self.log_queue.put_nowait(("log", line))
+        except queue.Full:
+            self._dropped += 1
+
+    def _emit_event(self, kind: str, payload: str) -> None:
+        """投递控制事件（exit 等）：宁可短暂阻塞也不能丢，超时再放弃。
+
+        放弃只发生在主线程长时间不消费（多半是正在退出）的场景，
+        此时界面状态已无意义。
+        """
+        try:
+            self.log_queue.put((kind, payload), timeout=2.0)
+        except queue.Full:
+            pass
 
     def recent_output(self, limit: int = 20) -> str:
         """返回最近若干行输出（启动失败时展示给用户）。"""
@@ -334,7 +363,7 @@ class DufsProcess:
                     job.close()
                 hint = "提示：未能把 dufs 加入 Job Object，父进程被强杀时可能残留子进程"
                 self.recent.append(hint)
-                self.log_queue.put(("log", self.prefix + hint))
+                self._emit_log(self.prefix + hint)
             elif owns_job:
                 self._job = job
         else:
@@ -357,7 +386,7 @@ class DufsProcess:
                 if "/__dufs__/health" in line:
                     continue
                 self.recent.append(line)
-                self.log_queue.put(("log", self.prefix + line))
+                self._emit_log(self.prefix + line)
         except (ValueError, OSError):
             pass
         finally:
@@ -365,7 +394,7 @@ class DufsProcess:
                 stream.close()
             except OSError:
                 pass
-            self.log_queue.put(("exit", self.tag))
+            self._emit_event("exit", self.tag)
 
     def _close_job(self) -> None:
         if self._job is not None:

@@ -9,7 +9,6 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
-from core import webtweak
 from core.config import RENDER_MODES
 from core.theme import (DARK, SPACE, ThemedCheckbutton, apply_theme,
                         enable_windows_dark_titlebar,

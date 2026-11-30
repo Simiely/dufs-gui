@@ -942,6 +942,57 @@ class UiSmokeTest(unittest.TestCase):
         finally:
             win.destroy()
 
+    def test_exit_event_during_start_does_not_unlock_ui(self):
+        """S-14 回归：启动线程未收口时，退出事件只记状态，不得放出按钮与配置。"""
+        from core.instances import InstanceState
+
+        class _DeadProc:
+            running = False
+
+            def recent_output(self, _n=0):
+                return ""
+
+        gui = self.gui
+        gui._stop(silent=True)
+        state = InstanceState(bind="127.0.0.1", label="仅本机",
+                              url="http://127.0.0.1:5099/", port=5099,
+                              status="运行中", process=_DeadProc())
+        gui.manager.states = [state]
+        gui._start_cfg = None
+        gui._begin_starting()          # 走真实入口：锁按钮、状态改「启动中…」
+        try:
+            gui._on_instance_exit("127.0.0.1")
+            self.assertEqual(state.status, "已退出", "状态本身要记下")
+            self.assertEqual(gui.btn_start["state"], "disabled",
+                             "启动未收口前不得提前放出「开启共享」")
+            self.assertEqual(gui.v_status.get(), "启动中…")
+
+            gui._on_start_done("汇总")
+            self.assertFalse(gui._starting)
+            self.assertEqual(gui.v_status.get(), "启动失败",
+                             "全部地址都已退出时应落到失败态")
+            self.assertEqual(gui.btn_start["state"], "normal")
+        finally:
+            gui._starting = False
+            gui.manager.states = []
+            gui._set_config_enabled(True)
+            gui.btn_start.configure(state="normal")
+            gui.btn_stop.configure(state="disabled")
+            gui.v_status.set("未启动")
+
+    def test_pick_dufs_reports_error_instead_of_crash(self):
+        """S-08 回归：手动选择 dufs 失败给一行人话，不走 crashlog 弹窗。"""
+        errors = []
+        with mock.patch.object(app_module.filedialog, "askopenfilename",
+                               return_value="C:/fake/dufs.exe"), \
+             mock.patch.object(self.gui.runtime, "adopt",
+                               side_effect=OSError("复制失败")), \
+             mock.patch.object(app_module.dialogs, "show_error",
+                               side_effect=lambda *a, **k: errors.append(a)):
+            self.gui._pick_dufs()
+        self.assertEqual(len(errors), 1, "应以错误弹窗提示")
+        self.assertIn("复制失败", errors[0][2])
+
     def test_open_binds_syncs_refreshed_items(self):
         """弹窗刷新出的网卡要回写到主窗模型，否则新网卡勾了也白勾。"""
         from core.netif import NetIf
