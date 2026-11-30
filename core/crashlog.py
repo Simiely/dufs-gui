@@ -23,6 +23,21 @@ MAX_POPUP = 900
 MAX_BYTES = 1024 * 1024
 
 
+def ensure_utf8_stdio() -> None:
+    """把 stdout/stderr 钉成 UTF-8；流不支持 reconfigure 时静默跳过。
+
+    窗口子系统 exe 被重定向（CI、脚本、管道）时，Python 拿到的 stdout 用系统 ANSI
+    代码页——托管 runner 上是 cp1252。此时任何中文（自检报告里的「验证结果」等）
+    一 print 就 UnicodeEncodeError；更糟的是异常会走 excepthook 弹窗，
+    而在无桌面会话的 runner 上 messagebox 会一直等下去，表现为"程序卡死"。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:  # noqa: BLE001  流可能是 None/已被替换/不支持
+            pass
+
+
 def log_dir() -> Path:
     """与业务配置同目录，保证有写权限（exe 放 Program Files 也能写）。"""
     base = os.environ.get("DUFS_GUI_HOME")

@@ -55,15 +55,17 @@ jobs:
           # 产物是窗口子系统 exe（--console=False），调用方式很讲究：
           #   `& $exe --selftest`  → PS 不等进程，$LASTEXITCODE 保持 $null，
           #                          而 `$null -ne 0` 恒真 → 这一步无条件假失败；
-          #   管道接住输出          → 本机正常，但托管 runner 上会长时间不返回；
-          #   cmd /c               → 会等 GUI 子系统进程结束并回填 ERRORLEVEL，
-          #                          是本地实测过的最保守写法。
+          #   cmd /c               → 会等 GUI 子系统进程结束并回填 ERRORLEVEL（本地实测）；
+          #   另外 exe 现在强制以 UTF-8 写 stdout，pwsh 默认按控制台代码页（cp1252）解码，
+          #   中文会成乱码，所以先把它固定成 UTF-8。
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
           $out = cmd /c "`"$($exe.FullName)`" --selftest"
           $code = $LASTEXITCODE
           $text = ($out | Out-String)
           Write-Host $text
           if ($code -ne 0) { throw "selftest 退出码 $code" }
-          foreach ($needle in @("tcl/tk 模式  : 打包运行", "验证结果", "qr          :")) {
+          foreach ($needle in @("tcl/tk 模式  : 打包运行", "验证结果",
+                                "qr          :", "SELFTEST-OK")) {
             if ($text -notmatch [regex]::Escape($needle)) { throw "selftest 输出缺少：$needle" }
           }
           Write-Host "selftest OK"

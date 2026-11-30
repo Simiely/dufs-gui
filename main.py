@@ -17,11 +17,15 @@ timing.mark("script")
 
 from core import crashlog  # noqa: E402
 
-crashlog.install()
+# 自检是给机器读的：它不该弹窗。无桌面会话（CI / 服务账户）里 messagebox 会
+# 一直等下去，表现为"程序卡死"——真实故障（如编码错误）反而被掩盖成超时。
+crashlog.install(popup="--selftest" not in sys.argv)
 timing.mark("crashlog")
 
 # 自检要在 import app（可能失败）之前，否则 tkinter 坏了就啥也看不到
 if "--selftest" in sys.argv:
+    # 必须先钉住编码：重定向时 stdout 可能是 cp1252，中文一 print 就抛异常
+    crashlog.ensure_utf8_stdio()
     print(crashlog.env_report())
     # 顺带验证二维码模块已打进冻结产物（纯标准库，不依赖 PIL）
     try:
@@ -32,6 +36,9 @@ if "--selftest" in sys.argv:
               f"png {len(png_bytes(modules))} 字节")
     except Exception as e:  # noqa: BLE001
         print(f"qr          : 失败 -> {type(e).__name__}: {e}")
+    # 纯 ASCII 的结束标记：上面的报告含中文，调用方的控制台编码一旦不对就会
+    # 解成乱码——用这一行加上退出码，给机器一个不受代码页影响的判定依据。
+    print("SELFTEST-OK")
     sys.exit(0)
 
 from app import main  # noqa: E402

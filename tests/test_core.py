@@ -723,6 +723,45 @@ class CrashLogRotationTest(unittest.TestCase):
                          "多次轮转不应堆积 crash.log.2/3")
 
 
+class Utf8StdioTest(unittest.TestCase):
+    """自检输出必须在任何代码页下都不炸：CI runner 的 stdout 是 cp1252。"""
+
+    def test_reconfigures_both_streams_to_utf8(self):
+        calls = []
+
+        class Fake:
+            def reconfigure(self, **kw):
+                calls.append(kw)
+
+        with mock.patch.object(sys, "stdout", Fake()), \
+                mock.patch.object(sys, "stderr", Fake()):
+            crashlog.ensure_utf8_stdio()
+        self.assertEqual(len(calls), 2, "stdout 与 stderr 都要处理")
+        self.assertEqual(calls[0]["encoding"], "utf-8")
+        self.assertEqual(calls[0]["errors"], "replace", "宁可降级字符也不能抛异常")
+
+    def test_streams_without_reconfigure_are_ignored(self):
+        """被替换成 StringIO/None 时不能抛（打包环境里见过各种流）。"""
+        class NoReconfigure:
+            pass
+
+        with mock.patch.object(sys, "stdout", NoReconfigure()), \
+                mock.patch.object(sys, "stderr", None):
+            crashlog.ensure_utf8_stdio()      # 不应抛异常
+
+    def test_chinese_survives_cp1252_after_reconfigure(self):
+        """复现 CI 的崩溃：cp1252 下 print 中文会 UnicodeEncodeError。"""
+        import io
+
+        buf = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict")
+        with self.assertRaises(UnicodeEncodeError):
+            buf.write("验证结果")
+        # 换成 utf-8 + replace 后同样内容不再抛
+        buf = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", errors="replace")
+        buf.write("验证结果")
+        buf.flush()
+
+
 class DufsBinTest(unittest.TestCase):
     """验证内置 dufs 的查找与释放逻辑（onefile 打包后的核心机制）。"""
 
