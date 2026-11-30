@@ -56,6 +56,7 @@ related: []
 | [日志队列无界，高频请求下内存无界增长](../问题记录/问题：日志队列无界导致内存增长.md) | low | 长时间共享 + 大量请求（或界面被模态弹窗挡住）时内存持续上涨；恢复后日志区一次性灌入巨量旧行。 | `docs.usage` | resolved |
 | [中文 .bat 存成 UTF-8 会被 cmd 逐行当命令执行](../问题记录/问题：UTF-8编码的中文bat被cmd当成命令执行.md) | medium | 双击后满屏「'鍗充娇涓€闂' 不是内部或外部命令」，脚本不执行，后续步骤全部跳过。 | `docs.usage` | resolved |
 | [销毁子控件后父 Frame 的请求高度不会缩回](../问题记录/问题：销毁子控件后父容器请求高度不缩回.md) | medium | 停止共享或失败消除后，「服务状态」卡片仍保持十几行的高个子，里面空着；运行日志被压在下方回不来。 | `docs.usage` | resolved |
+| [停止后迟到的异步结果覆盖状态](../问题记录/问题：停止后迟到的异步结果覆盖状态.md) | medium | 启动中点了停止，地址状态一度变成「已停止」，等待线程返回后又跳成「失败（进程未启动）」，汇总显示「全部启动失败」。 | `docs.usage` | resolved |
 | [退出时配置写失败会把程序卡在打开状态](../问题记录/问题：退出时配置写失败把程序卡在打开状态.md) | medium | 点关闭（或在提示里点了「退出」）后窗口不消失，日志有时多一条崩溃信息；只能从任务管理器结束进程。 | `docs.usage` | resolved |
 | [spec 文件里没有 OS 全局变量，写了就 NameError 中断打包](../问题记录/问题：spec文件里OS变量未定义导致打包中断.md) | medium | 双击 build.bat 打包直接中断，报 NameError: name 'OS' is not defined。 | `docs.usage` | resolved |
 | [ttk 下拉弹层与勾选框的配色不吃 ttk.Style](../问题记录/问题：ttk下拉列表与复选框在深色下不可见.md) | medium | 深色界面下下拉箭头看不见、勾选态分辨不出；改 ttk.Style 毫无反应且不报错。 | `docs.usage` | resolved |
@@ -74,6 +75,7 @@ related: []
 | `pitfall.container-keeps-requested-height` | [销毁子控件后父 Frame 的请求高度不会缩回](../问题记录/问题：销毁子控件后父容器请求高度不缩回.md) | explanation | pitfall | resolved |
 | `pitfall.dialog-fixed-size` | [弹窗写死尺寸，新增控件后底部被裁掉](../问题记录/问题：弹窗内容超出固定尺寸被裁切.md) | explanation | pitfall | resolved |
 | `pitfall.exit-event-during-start` | [启动线程未收口时，退出事件提前放出配置控件](../问题记录/问题：启动未收口时退出事件提前放出配置控件.md) | explanation | pitfall | resolved |
+| `pitfall.late-async-result-overwrites-stop` | [停止后迟到的异步结果覆盖状态](../问题记录/问题：停止后迟到的异步结果覆盖状态.md) | explanation | pitfall | resolved |
 | `pitfall.log-queue-overflow` | [日志队列无界，高频请求下内存无界增长](../问题记录/问题：日志队列无界导致内存增长.md) | explanation | pitfall | resolved |
 | `pitfall.queue-heartbeat-stops-on-error` | [队列轮询里的一个异常会让界面永久停摆](../问题记录/问题：队列轮询里的异常让界面永久停摆.md) | explanation | pitfall | resolved |
 | `pitfall.retry-on-occupied-port` | [端口被占也去「去皮肤重试」，把别人的监听当成启动成功](../问题记录/问题：端口被占时去皮肤重试把别人的监听当成启动成功.md) | explanation | pitfall | resolved |

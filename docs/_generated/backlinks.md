@@ -26,6 +26,7 @@ related: []
 | `docs.usage` | [销毁子控件后父 Frame 的请求高度不会缩回](../问题记录/问题：销毁子控件后父容器请求高度不缩回.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：销毁子控件后父容器请求高度不缩回.md` |
 | `docs.usage` | [弹窗写死尺寸，新增控件后底部被裁掉](../问题记录/问题：弹窗内容超出固定尺寸被裁切.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：弹窗内容超出固定尺寸被裁切.md` |
 | `docs.usage` | [启动线程未收口时，退出事件提前放出配置控件](../问题记录/问题：启动未收口时退出事件提前放出配置控件.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：启动未收口时退出事件提前放出配置控件.md` |
+| `docs.usage` | [停止后迟到的异步结果覆盖状态](../问题记录/问题：停止后迟到的异步结果覆盖状态.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：停止后迟到的异步结果覆盖状态.md` |
 | `docs.usage` | [日志队列无界，高频请求下内存无界增长](../问题记录/问题：日志队列无界导致内存增长.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：日志队列无界导致内存增长.md` |
 | `docs.usage` | [队列轮询里的一个异常会让界面永久停摆](../问题记录/问题：队列轮询里的异常让界面永久停摆.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：队列轮询里的异常让界面永久停摆.md` |
 | `docs.usage` | [端口被占也去「去皮肤重试」，把别人的监听当成启动成功](../问题记录/问题：端口被占时去皮肤重试把别人的监听当成启动成功.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：端口被占时去皮肤重试把别人的监听当成启动成功.md` |
@@ -34,6 +35,7 @@ related: []
 | `docs.usage` | [ttk 下拉弹层与勾选框的配色不吃 ttk.Style](../问题记录/问题：ttk下拉列表与复选框在深色下不可见.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：ttk下拉列表与复选框在深色下不可见.md` |
 | `pitfall.canvas-card-height-pinned` | [销毁子控件后父 Frame 的请求高度不会缩回](../问题记录/问题：销毁子控件后父容器请求高度不缩回.md) | see-also | `docs/问题记录/问题：销毁子控件后父容器请求高度不缩回.md` |
 | `pitfall.dialog-fixed-size` | [圆角卡片锁死内容高度，动态行被卡片下边缘裁掉](../问题记录/问题：圆角卡片锁死内容高度导致动态行被裁切.md) | see-also | `docs/问题记录/问题：圆角卡片锁死内容高度导致动态行被裁切.md` |
+| `pitfall.exit-event-during-start` | [停止后迟到的异步结果覆盖状态](../问题记录/问题：停止后迟到的异步结果覆盖状态.md) | see-also | `docs/问题记录/问题：停止后迟到的异步结果覆盖状态.md` |
 | `pitfall.exit-event-during-start` | [队列轮询里的一个异常会让界面永久停摆](../问题记录/问题：队列轮询里的异常让界面永久停摆.md) | see-also | `docs/问题记录/问题：队列轮询里的异常让界面永久停摆.md` |
 | `pitfall.exit-event-during-start` | [端口被占也去「去皮肤重试」，把别人的监听当成启动成功](../问题记录/问题：端口被占时去皮肤重试把别人的监听当成启动成功.md) | see-also | `docs/问题记录/问题：端口被占时去皮肤重试把别人的监听当成启动成功.md` |
 | `pitfall.queue-heartbeat-stops-on-error` | [退出时配置写失败会把程序卡在打开状态](../问题记录/问题：退出时配置写失败把程序卡在打开状态.md) | see-also | `docs/问题记录/问题：退出时配置写失败把程序卡在打开状态.md` |

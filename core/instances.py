@@ -141,6 +141,9 @@ class InstanceManager:
                 pending.append(st)
 
         self._wait_all(pending, wait)
+        if self._stopping:
+            self.last_summary = "启动已取消"
+            return self.last_summary
 
         # 皮肤导致启动失败时，对失败项单独降级重试一次（不写盘、不影响其他实例）。
         # 端口冲突不在其列：不是皮肤造成的，重试只会撞上同一个占用者。
@@ -193,6 +196,10 @@ class InstanceManager:
                     ready = bool(fut.result())
                 except Exception:  # noqa: BLE001
                     ready = False
+                if self._stopping:
+                    # 等待期间用户点了停止/关窗：状态已归「已停止」，
+                    # 不能再用本轮结果把它改写回「失败」。
+                    continue
                 if ready:
                     st.status, st.detail = "运行中", ""
                 else:

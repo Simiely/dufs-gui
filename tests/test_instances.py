@@ -5,6 +5,8 @@ from __future__ import annotations
 import queue
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -204,6 +206,26 @@ class InstanceManagerTest(unittest.TestCase):
         self.assertEqual(cancelled.status, "失败")
         self.assertIn("取消", cancelled.detail)
         self.assertIsNone(cancelled.process, "已取消的地址不该再有进程")
+
+    def test_stop_during_wait_keeps_stopped_state(self):
+        """停止之后，后台等待结果不能把「已停止」改回「失败」。"""
+        class SlowFake(FakeDufsProcess):
+            def wait_ready(self, port, host, timeout=8):
+                time.sleep(0.2)
+                return self.running
+
+        manager = self._manager(SlowFake)
+        worker = threading.Thread(
+            target=manager.start,
+            args=(sys.executable, self.group.plans, self.labels))
+        worker.start()
+        time.sleep(0.05)          # 让 spawn 与 wait 起来
+        manager.stop()            # 用户此刻点了停止/关窗
+        worker.join(5)
+        self.assertFalse(worker.is_alive(), "启动线程应当很快收口")
+        self.assertEqual({s.status for s in manager.states}, {"已停止"},
+                         "停止后状态必须保持「已停止」，不能被迟到的等待结果改写")
+        self.assertEqual(manager.last_summary, "启动已取消")
 
     def test_wait_ready_rejects_foreign_listener(self):
         """端口能连上但 dufs 已死：不能判定为就绪。
