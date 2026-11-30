@@ -151,7 +151,21 @@ class InstanceManagerTest(unittest.TestCase):
 
         别人占着端口时，connect_ex 会成功；若不做存活确认，就会把别人的监听
         当成自己的服务，界面显示「已启动」，实际一个包都送不到 dufs。
+
+        用可控的假进程代替真实子进程：真子进程的启动耗时不确定（Python 解释器
+        冷启动就可能超过落定窗口），那样写出来的用例会时红时绿。
         """
+
+        class DyingProc:
+            """首次 poll 还活着（对应"连上端口的瞬间"），落定后已退出。"""
+
+            def __init__(self):
+                self.calls = 0
+
+            def poll(self):
+                self.calls += 1
+                return None if self.calls == 1 else 1
+
         import socket
 
         from core.netutil import find_free_port
@@ -165,10 +179,11 @@ class InstanceManagerTest(unittest.TestCase):
         self.addCleanup(holder.close)
 
         proc = DufsProcess(queue.Queue())
-        proc.start(sys.executable, ["-c", "import sys; sys.exit(1)"])
-        self.addCleanup(proc.stop)
+        proc.proc = DyingProc()
         self.assertFalse(proc.wait_ready(port, "127.0.0.1", timeout=2.0),
-                         "子进程已退出时不得因为端口可连就判就绪")
+                         "子进程在落定窗口内退出时不得因为端口可连就判就绪")
+        self.assertGreaterEqual(proc.proc.calls, 2,
+                                "应在落定窗口后重新确认进程存活")
 
     def test_all_failed_status(self):
         fake = type("Fake", (FakeDufsProcess,),

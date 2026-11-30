@@ -38,7 +38,7 @@ related: []
 | [2026-11-16 文档审计：按单项目规范 2.1.1 迁移与 8 处内容纠偏](../audits/2026-11-16-dufs-gui.md) | archived | @simiely | normal | `CHANGELOG.md` |
 | [第 6 批改造报告：网页标题、站点图标、圆角与版本号](../round-report.md) | archived | @simiely | normal | `CHANGELOG.md` |
 | [启动实测：单文件外壳 + onedir 落地缓存的取舍依据](../startup-benchmark-20261104.md) | archived | @simiely | normal | `CHANGELOG.md` |
-| [场景走查报告（v1.7.0，第 1 轮）](../walkthrough/report.md) | active | @simiely | normal | `CHANGELOG.md` |
+| [场景走查报告（v1.7.1，第 1–2 轮）](../walkthrough/report.md) | active | @simiely | normal | `CHANGELOG.md` |
 | [场景走查 · 能力清单（走查基线）](../walkthrough/capabilities.md) | active | @simiely | normal | `CHANGELOG.md` |
 | [场景走查 · 素材剧本与覆盖矩阵](../walkthrough/scenarios.md) | active | @simiely | normal | `CHANGELOG.md` |
 
@@ -77,6 +77,6 @@ related: []
 | `report.audit-20261116` | [2026-11-16 文档审计：按单项目规范 2.1.1 迁移与 8 处内容纠偏](../audits/2026-11-16-dufs-gui.md) | explanation | report | archived |
 | `report.round6` | [第 6 批改造报告：网页标题、站点图标、圆角与版本号](../round-report.md) | explanation | report | archived |
 | `report.startup-benchmark` | [启动实测：单文件外壳 + onedir 落地缓存的取舍依据](../startup-benchmark-20261104.md) | explanation | report | archived |
-| `report.walkthrough-20261130` | [场景走查报告（v1.7.0，第 1 轮）](../walkthrough/report.md) | explanation | report | active |
+| `report.walkthrough-20261130` | [场景走查报告（v1.7.1，第 1–2 轮）](../walkthrough/report.md) | explanation | report | active |
 | `report.walkthrough-capabilities` | [场景走查 · 能力清单（走查基线）](../walkthrough/capabilities.md) | explanation | report | active |
 | `report.walkthrough-scenarios` | [场景走查 · 素材剧本与覆盖矩阵](../walkthrough/scenarios.md) | explanation | report | active |
