@@ -586,6 +586,45 @@ class UiSmokeTest(unittest.TestCase):
         self.assertTrue(any("端口 5000 已被占用" in line for line in lines),
                         "每地址的失败原因仍要保留")
 
+    def test_queue_pump_survives_handler_error(self):
+        """单个事件处理抛错不能停掉 150ms 轮询心跳（否则界面从此不再刷新）。"""
+        self.gui.log_queue.put(("health_ok", "10.0.0.9|HTTP 200"))
+        scheduled = len(self.gui._after)
+        with mock.patch.object(self.gui, "_on_health",
+                               side_effect=RuntimeError("处理炸了")):
+            self.gui._drain_queues()
+        self.assertEqual(len(self.gui._after), scheduled + 1,
+                         "出错后仍要续订下一次轮询")
+        self.assertEqual(self.gui.log_queue.qsize(), 0, "出错的事件不应塞回队列")
+
+    def test_save_failure_is_logged_not_raised(self):
+        """配置写不进去（磁盘满/只读）只记日志，不能让界面抛异常。"""
+        logs = []
+        orig = self.gui._log
+        self.gui._log = lambda line: logs.append(line)
+        try:
+            with mock.patch.object(app_module, "save_config",
+                                   side_effect=OSError("磁盘已满")):
+                self.gui._save()          # 不应抛出
+        finally:
+            self.gui._log = orig
+        self.assertTrue(any("配置保存失败" in x for x in logs), logs)
+
+    def test_close_survives_save_failure(self):
+        """退出时保存失败也必须关窗：磁盘问题不能把程序卡在打开状态。"""
+        extra = app_module.DufsGui()
+        try:
+            with mock.patch.object(app_module, "save_config",
+                                   side_effect=OSError("磁盘已满")), \
+                    mock.patch.object(extra, "destroy") as destroyed:
+                extra.on_close()
+            destroyed.assert_called_once()
+        finally:
+            try:
+                extra.destroy()
+            except Exception:  # noqa: BLE001
+                pass
+
     def test_status_rows_capped_and_collapsed(self):
         """地址多时状态行封顶，清空后必须能缩回（Tk 不会自己缩）。"""
         from core.instances import InstanceState
@@ -722,14 +761,24 @@ class UiSmokeTest(unittest.TestCase):
             win.destroy()
 
     def test_qr_urls_running_first_and_deduplicated(self):
+        from core.instances import InstanceState
+
         u1 = "http://10.4.240.16:5099/files/"
         u2 = "http://127.0.0.1:5099/files/"
-        states = [mock.Mock(url=u1, running=True),
-                  mock.Mock(url=u1, running=True),
-                  mock.Mock(url=u2, running=False)]
+        states = [
+            InstanceState(bind="10.4.240.16", label="以太网", url=u1,
+                          port=5099, status="运行中"),
+            InstanceState(bind="10.4.240.16", label="以太网", url=u1,
+                          port=5099, status="运行中"),
+            InstanceState(bind="127.0.0.1", label="仅本机", url=u2,
+                          port=5099, status="失败", detail="端口被占用"),
+        ]
+        for st in states:
+            st.process = mock.Mock(running=st.status == "运行中")
         self.gui.manager.states = states
         try:
-            self.assertEqual(self.gui._qr_urls(), [u1])
+            self.assertEqual(self.gui._qr_urls(), [u1],
+                             "运行中只列真正在服务的地址，重复项去掉")
         finally:
             self.gui.manager.states = []
 

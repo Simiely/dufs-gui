@@ -269,10 +269,6 @@ class DufsProcess:
         """返回最近若干行输出（启动失败时展示给用户）。"""
         return "\n".join(list(self.recent)[-limit:]).strip()
 
-    def exited(self) -> bool:
-        """进程是否已退出（用于提前判定启动失败，不必空等超时）。"""
-        return self.proc is not None and self.proc.poll() is not None
-
     def wait_ready(self, port: int, host: str, timeout: float = 8.0) -> bool:
         """等待端口就绪；若进程提前退出则立即返回 False。
 

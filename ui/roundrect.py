@@ -18,11 +18,10 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
 
-from core.raster import corner_png, photo, rgb, rounded_png
+from core.raster import corner_png, photo, rgb
 
 # 兼容既有测试/旧调用名
 _corner_png = corner_png
-_rounded_png = rounded_png
 from core.theme import DARK, ThemedCombobox
 
 from .common import ui_font
@@ -90,8 +89,6 @@ class _RoundItems:
                  border: str | None = None):
         self.canvas = canvas
         self.radius = radius
-        self.fill = fill
-        self.bg = bg
         self.border = border
         b = border or fill
         self.corners = [

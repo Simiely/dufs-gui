@@ -281,12 +281,6 @@ class _Matrix:
                     idx += 1
             right -= 2
 
-    def apply_mask(self, mask: int) -> None:
-        for y in range(self.size):
-            for x in range(self.size):
-                if not self.function[y][x] and _mask_bit(mask, x, y):
-                    self.modules[y][x] = not self.modules[y][x]
-
 
 def _mask_bit(mask: int, x: int, y: int) -> bool:
     return (

@@ -1,23 +1,21 @@
-"""dufs 运行时：二进制定位、版本探测与进程状态的统一入口。"""
+"""dufs 运行时：二进制定位与版本探测的唯一入口。
+
+进程启停不在这里：多地址场景由 ``InstanceManager`` 逐个地址管理
+（见 core/instances.py）。这里只回答"用哪个 dufs、什么版本"，
+避免再出现第二份"是否在运行"的状态。
+"""
 
 from __future__ import annotations
 
-import queue
 from pathlib import Path
 
 from . import dufsbin
-from .server import DufsProcess
 
 
 class DufsRuntime:
-    """把"找二进制 → 读版本 → 起停进程"收敛到一处。
+    """把"找二进制 → 读版本"收敛到一处；进程状态归 InstanceManager。"""
 
-    app.py 之前同时维护 dufs_path 与 proc 两份状态，定位/版本探测分散在
-    __init__、_restore、_start、_pick_dufs 四处；统一后只有这里能改状态。
-    """
-
-    def __init__(self, log_queue: queue.Queue):
-        self.process = DufsProcess(log_queue)
+    def __init__(self) -> None:
         self.info: dufsbin.DufsInstall | None = None
 
     # ---------- 定位 / 版本 ----------
@@ -48,16 +46,3 @@ class DufsRuntime:
     @property
     def semver(self) -> str:
         return dufsbin.parse_version(self.version)
-
-    # ---------- 进程状态 ----------
-    @property
-    def running(self) -> bool:
-        return self.process.running
-
-    @property
-    def pid(self) -> int | None:
-        return self.process.pid
-
-    def status_text(self) -> str:
-        """运行状态的统一文案，避免多处各写一遍导致不一致。"""
-        return f"运行中 · PID {self.pid}" if self.running else "未启动"

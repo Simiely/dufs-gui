@@ -34,7 +34,9 @@ sys.path.insert(0, str(REPO))
 
 def need_tkinter() -> None:
     try:
-        import tkinter  # noqa: F401
+        import tkinter
+
+        tkinter.TkVersion  # 真引用一次，避免"导入即未使用"
     except Exception as e:  # noqa: BLE001
         print(f"[SKIP] 当前解释器没有 tkinter：{e}")
         print("       请换 python.org 官方 CPython 3.12+ 再跑本工具。")
@@ -94,7 +96,6 @@ def main() -> int:
     import app as appmod  # noqa: E402
     from core.instances import InstanceState  # noqa: E402
     from core.netutil import find_free_port  # noqa: E402
-    from ui.roundrect import RoundPanel  # noqa: E402
 
     shot_dir = Path(args.shots).resolve() if args.shots else None
     grab = None

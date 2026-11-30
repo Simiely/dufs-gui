@@ -50,6 +50,18 @@ MAX_STATUS_ROWS = 6
 DETAIL_MIN_LINES = 3
 DETAIL_MAX_LINES = 6
 
+#: 状态 → 颜色：状态行与底部 IP 摘要共用一套，避免两处各写一份走样
+STATUS_COLORS = {
+    "运行中": DARK["ok"],
+    "启动中": DARK["warn"],
+    "无响应": DARK["warn"],
+    "失败": DARK["danger"],
+    "已退出": DARK["danger"],
+}
+
+#: 底部 IP 摘要是整行同色文本，运行中降为常规前景色，异常才染色
+AUX_STATUS_COLORS = {**STATUS_COLORS, "运行中": DARK["fg"]}
+
 #: 单次启动等待每个地址就绪的最长时间（多地址并行，不叠加）
 START_WAIT = 8.0
 
@@ -129,7 +141,7 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         #: 诊断行由 DufsProcess._emit_log 在打满时丢弃；控制事件（exit /
         #: start_done / health）用阻塞投递，不丢。4000 ≈ 1.5s 的消费积压。
         self.log_queue: queue.Queue = queue.Queue(maxsize=4000)
-        self.runtime = DufsRuntime(self.log_queue)
+        self.runtime = DufsRuntime()
         self.runtime.locate()
         timing.mark("runtime_located")
         self.manager = InstanceManager(self.log_queue)
@@ -139,6 +151,7 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         self.config_widgets: list[tk.Widget] = []
         #: 启动在后台线程进行；这两个字段只在 Tk 主线程读写
         self._starting = False
+        self._closing = False
         self._start_cfg: ServerConfig | None = None
         self._start_thread: threading.Thread | None = None
         #: 日志区已写入的行数（含换行）与「是否跟随底部」的依据
@@ -152,6 +165,8 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         timing.mark("vars_ready")
         self._build_ui()
         timing.mark("ui_built")
+        # 版本号只有一个真源；启动日志带一行，用户报障时可直接对照
+        self._log(f"Dufs GUI v{APP_VERSION}")
         timing.mark("theme_start")
         self._apply_theme()
         timing.mark("theme_done")
@@ -377,10 +392,7 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         """辅助状态的 IP 与颜色：运行中用实际地址，未运行用配置地址。"""
         states = self._active_states()
         if states:
-            colors = {"运行中": self.colors["fg"], "启动中": self.colors["warn"],
-                      "无响应": self.colors["warn"], "失败": self.colors["danger"],
-                      "已退出": self.colors["danger"]}
-            raw = [(st.bind, colors.get(st.status, self.colors["muted"]))
+            raw = [(st.bind, AUX_STATUS_COLORS.get(st.status, self.colors["muted"]))
                    for st in states]
         else:
             cfg = self.current_config()
@@ -595,8 +607,12 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
             self._save()
 
     def _save(self) -> None:
+        """落盘失败只记日志：磁盘满/只读不该把界面或退出流程带崩。"""
         self.app_cfg.current_config = self.current_config().to_dict()
-        save_config(self.app_cfg)
+        try:
+            save_config(self.app_cfg)
+        except OSError as e:
+            self._log(f"配置保存失败：{e}")
 
     def _apply_saved_binds(self, binds: list[str]) -> None:
         selected, invalid = apply_saved(binds, self.bindlist.items)
@@ -679,14 +695,9 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
             if dialogs.ask_yes_no(self, "缺少 dufs",
                                   "没有找到 dufs 可执行文件。\n是否手动选择 dufs.exe？",
                                   ok_text="选择"):
-                p = filedialog.askopenfilename(title="选择 dufs.exe")
-                if not p:
-                    return
-                try:
-                    info = self.runtime.adopt(p)
-                except OSError as e:
-                    # 选错文件 / 无写权限：给一行人话，别让异常走 crashlog 弹窗
-                    dialogs.show_error(self, "无法使用", f"{p}\n\n{e}")
+                self._pick_dufs()          # 选中/报错/回填都由它负责
+                info = self.runtime.info
+                if info is None:
                     return
             else:
                 return
@@ -866,9 +877,7 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         if states:
             problems = [st for st in states
                         if not st.running and st.status != "启动中"]
-            colors = {"运行中": self.colors["ok"], "启动中": self.colors["warn"],
-                      "无响应": self.colors["warn"], "失败": self.colors["danger"],
-                      "已退出": self.colors["danger"]}
+            colors = STATUS_COLORS
             shown = problems[:MAX_STATUS_ROWS]
             for i, st in enumerate(shown):
                 row = tk.Frame(host, bg=self.colors["panel"])
@@ -916,15 +925,16 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         webbrowser.open(url)
 
     def _qr_urls(self) -> list[str]:
-        """所有可访问地址：运行中用实际监听地址，未运行用配置地址。
+        """可访问地址：运行中只取真正在服务的行，未启动回落到配置预览行。
 
+        地址的真源是 ``_address_rows()``（与左栏列表同源），这里只做过滤和去重，
         顺序沿用启动计划/网卡排序（活动网卡优先、回环垫底），首项即默认主推。
         """
-        urls = [st.url for st in self.manager.running_states if st.url]
+        rows = self._address_rows()
+        urls = [url for url, _label, status in rows
+                if status in ("运行中", "无响应")]
         if not urls:
-            cfg = self.current_config()
-            if cfg.effective_binds() and cfg.share_path:
-                urls = [cfg.url(bind=b) for b in cfg.effective_binds()]
+            urls = [url for url, _label, _status in rows]
         result: list[str] = []
         for url in urls:
             if url and url not in result:
@@ -1094,6 +1104,8 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
 
     # ---------------- 队列与关闭 ----------------
     def _drain_queues(self) -> None:
+        if self._closing:
+            return
         # 单次最多处理这么多条：dufs 在大量请求时会把日志灌满队列，
         # 一次啃完整条队列会让界面长时间不响应。
         budget = 400
@@ -1101,19 +1113,37 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
             while budget > 0:
                 kind, payload = self.log_queue.get_nowait()
                 budget -= 1
-                if kind == "log":
-                    self._log(payload)
-                elif kind in ("health_ok", "health_fail"):
-                    bind, _, detail = str(payload).partition("|")
-                    self._on_health(kind, bind, detail or str(payload))
-                elif kind == "exit":
-                    self._on_instance_exit(str(payload or ""))
-                elif kind == "start_done":
-                    self._on_start_done(str(payload or ""))
+                try:
+                    self._dispatch_event(kind, payload)
+                except Exception as e:  # noqa: BLE001
+                    # 单个事件处理失败绝不能拖垮轮询：否则 after 心跳不再续订，
+                    # 日志、健康状态、启动收口会从此永久停摆，界面看起来"卡死"。
+                    self._log(f"事件处理失败（{kind}）：{type(e).__name__}: {e}")
+                    try:
+                        import traceback
+
+                        from core import crashlog
+
+                        crashlog.write_report("队列事件处理失败",
+                                              traceback.format_exc())
+                    except Exception:  # noqa: BLE001
+                        pass
         except queue.Empty:
             pass
+        finally:
+            if not self._closing:
+                self.after(150, self._drain_queues)
 
-        self.after(150, self._drain_queues)
+    def _dispatch_event(self, kind: str, payload) -> None:
+        if kind == "log":
+            self._log(payload)
+        elif kind in ("health_ok", "health_fail"):
+            bind, _, detail = str(payload).partition("|")
+            self._on_health(kind, bind, detail or str(payload))
+        elif kind == "exit":
+            self._on_instance_exit(str(payload or ""))
+        elif kind == "start_done":
+            self._on_start_done(str(payload or ""))
 
     def _on_health(self, kind: str, bind: str, detail: str) -> None:
         state = next((s for s in self.manager.states if s.bind == bind), None)
@@ -1124,7 +1154,10 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
                 state.status = "无响应"
                 state.detail = "健康检查连续失败"
                 self._render_status_rows()
-                self.v_status.set("部分地址无响应 · 进程仍在")
+                dead = sum(1 for s in self.manager.states if s.status == "无响应")
+                self.v_status.set(
+                    "所有地址无响应 · 进程仍在" if dead == len(self.manager.states)
+                    else "部分地址无响应 · 进程仍在")
                 self._set_status_color("warn")
                 self._log(f"[{state.display}] 服务无响应：健康检查连续失败（{detail}）")
         else:
@@ -1190,11 +1223,15 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
                                       "服务正在运行，退出将停止共享，确定吗？",
                                       ok_text="退出", destructive=True):
                 return
+        # 退出必须走到 destroy：任何一步失败（磁盘满、进程停不掉）都不能卡住关窗
+        self._closing = True
         self._start_cfg = None
-        self.manager.stop()
-        self._stop_health()
-        self._save()
-        self.destroy()
+        try:
+            self.manager.stop()
+            self._stop_health()
+            self._save()
+        finally:
+            self.destroy()
 
 
 def main() -> None:

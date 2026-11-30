@@ -18,14 +18,11 @@ _COMBOS: list[ttk.Combobox] = []
 #: 圆角复选框位图缓存（fill, border, tick）
 _BOX_CACHE: dict[tuple, object] = {}
 
-# ---------- 复选框：自绘指示器 ----------
+# ---------- 复选框：自绘位图 ----------
 # 为什么不用 indicatorcolor：clam 的对勾是硬编码深色，而 indicatorcolor 在部分
 # 平台/版本上根本不生效（静默失效，不报错）。靠配色去"猜"不可靠。
-# 这里改为自绘 16x16 位图 + element_create 替换 Checkbutton.indicator，
-# 颜色完全由我们决定 —— 任何主题、任何平台下都必然可见。
-_ELEMENT_SEQ = [0]
-_IMAGE_REFS: list = []
-
+# 最终做法见下方 ThemedCheckbutton：tk.Checkbutton + indicatoron=False +
+# image/selectimage 自绘，完全绕开 ttk 主题机制。
 #: 16x16 方框内的对勾像素；再画一行 y+1 让笔画粗一点
 _TICK = ((4, 7), (5, 8), (6, 9), (7, 10), (8, 9), (9, 8), (10, 7), (11, 6), (12, 5))
 
@@ -52,28 +49,6 @@ def _make_box_image(fill: str, border: str, tick: str | None) -> "tk.PhotoImage"
                                 tick_fill=tick or "#ffffff"))
         _BOX_CACHE[key] = img
     return img
-
-
-def _install_check_indicator(style: "ttk.Style", c: dict) -> None:
-    """用自绘位图替换复选框指示器。每次调用换一个新元素名，便于切换主题。"""
-    _ELEMENT_SEQ[0] += 1
-    name = f"Chk{_ELEMENT_SEQ[0]}.indicator"
-    un = _make_box_image(c["field"], c["border"], None)
-    ch = _make_box_image(c["accent"], c["accent"], c["accent_fg"])
-    und = _make_box_image(c["panel"], c["border"], None)
-    chd = _make_box_image(c["border"], c["border"], c["muted"])
-    # 必须长期持有引用，否则被 GC 回收后图片会变空白
-    _IMAGE_REFS.extend([un, ch, und, chd])
-    style.element_create(name, "image", un,
-                         ("selected", ch),
-                         ("disabled", "selected", chd),
-                         ("disabled", und))
-    layout = [("Checkbutton.padding", {"sticky": "nswe", "children": [
-        (name, {"side": "left", "sticky": ""}),
-        ("Checkbutton.focus", {"side": "left", "sticky": "w", "children": [
-            ("Checkbutton.label", {"sticky": "nswe"})]})]})]
-    for s in ("TCheckbutton", "Card.TCheckbutton"):
-        style.layout(s, layout)
 
 
 class ThemedCombobox(ttk.Combobox):

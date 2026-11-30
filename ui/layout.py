@@ -313,7 +313,6 @@ class MainLayoutMixin:
         self.log_hsb.grid(row=1, column=0, sticky="ew")
         self.log_text.configure(yscrollcommand=self.log_vsb.set,
                                 xscrollcommand=self.log_hsb.set)
-        self.log_scrollbars = (self.log_vsb, self.log_hsb)
         self.log_text.configure(state="disabled")
 
 

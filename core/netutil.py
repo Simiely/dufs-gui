@@ -77,19 +77,6 @@ def find_free_port(start: int, host: str = "127.0.0.1", max_try: int = 300) -> i
     return start
 
 
-def wait_port_open(port: int, host: str = "127.0.0.1", timeout: float = 5.0,
-                   interval: float = 0.15) -> bool:
-    """等待端口开始监听，用于判断子进程是否真正启动成功。"""
-    import time
-
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if port_in_use(port, host):
-            return True
-        time.sleep(interval)
-    return False
-
-
 def normalize_prefix(prefix: str) -> str:
     """把用户填写的路径前缀规范成 dufs 期望的形式：/xxx（无尾斜杠）。"""
     p = (prefix or "").strip()

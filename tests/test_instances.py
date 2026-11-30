@@ -188,6 +188,23 @@ class InstanceManagerTest(unittest.TestCase):
         self.assertFalse([line for line in logs if "个中" in line],
                          "汇总行由 _on_start_done 统一记，manager 不应再记一次")
 
+    def test_stop_during_start_cancels_remaining_spawns(self):
+        """启动途中点停止：剩余地址不再拉起进程，避免留下没人管的子进程。"""
+        fake = type("Fake", (FakeDufsProcess,), {"fail_binds": set()})
+        manager = self._manager(fake)
+
+        def probe(port, host):
+            if host == "10.4.240.16":
+                manager.stop()      # 模拟主线程此刻点了「停止」/关窗
+            return False
+
+        manager.start(sys.executable, self.group.plans, self.labels, probe=probe)
+        states = {s.bind: s for s in manager.states}
+        cancelled = states["10.4.240.16"]
+        self.assertEqual(cancelled.status, "失败")
+        self.assertIn("取消", cancelled.detail)
+        self.assertIsNone(cancelled.process, "已取消的地址不该再有进程")
+
     def test_wait_ready_rejects_foreign_listener(self):
         """端口能连上但 dufs 已死：不能判定为就绪。
 

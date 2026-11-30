@@ -56,6 +56,8 @@ class InstanceManager:
         self.log_queue = log_queue
         self.states: list[InstanceState] = []
         self.last_summary = ""
+        #: 主线程在启动过程中点了停止/关窗：后台线程据此不再拉起新进程
+        self._stopping = False
         self._job: _WinJob | None = (_WinJob() if os.name == "nt" else None)
 
     # ---------- 状态 ----------
@@ -98,6 +100,7 @@ class InstanceManager:
               probe: Callable[[int, str], bool] = port_in_use) -> str:
         """启动全部地址，返回可直接展示的汇总文案（不抛异常）。"""
         self.stop()
+        self._stopping = False      # 新一轮开始，清掉上一轮的停止标记
         labels = labels or {}
         plans = list(plans)
         self.states = [
@@ -115,6 +118,11 @@ class InstanceManager:
 
         pending: list[InstanceState] = []
         for st in self.states:
+            if self._stopping:
+                # 启动途中被停止/关窗：不要再拉起新进程，否则会留下没人管的子进程
+                st.status, st.detail = "失败", "启动已取消"
+                st.retry_skin = False
+                continue
             if not st.plan:
                 st.status, st.detail = "失败", "缺少启动计划"
                 continue
@@ -123,6 +131,11 @@ class InstanceManager:
                 st.status, st.detail = "失败", f"端口 {st.port} 已被占用"
                 st.retry_skin = False      # 换皮肤解决不了端口冲突
                 self.log_queue.put(("log", f"[{st.display}] 端口 {st.port} 已被占用，跳过"))
+                continue
+            if self._stopping:
+                # 探测期间主线程可能已经点了停止（probe 也要时间），再确认一次
+                st.status, st.detail = "失败", "启动已取消"
+                st.retry_skin = False
                 continue
             if self._spawn(st, binary):
                 pending.append(st)
@@ -134,6 +147,8 @@ class InstanceManager:
         retry = [s for s in self.states if s.status == "失败" and s.plan
                  and s.plan.fallback_args and s.retry_skin]
         for st in retry:
+            if self._stopping:
+                break
             self._retry_without_skin(st, binary, wait)
 
         results = [(s.bind, s.status == "运行中", s.detail) for s in self.states]
@@ -162,11 +177,15 @@ class InstanceManager:
     def _wait_all(self, pending: list[InstanceState], wait: float) -> None:
         if not pending:
             return
+        # 启动途中可能被停止：stop() 会把 process 置空，这些状态没有进程可等，
+        # 保持「已停止」即可，不能拿它们去 wait_ready（也就不会踩空断言）。
+        pending = [st for st in pending if st.plan is not None and st.process is not None]
+        if not pending:
+            return
         futures = {}
         with ThreadPoolExecutor(max_workers=min(8, len(pending))) as pool:
             for st in pending:
                 plan = st.plan
-                assert plan is not None and st.process is not None
                 futures[pool.submit(st.process.wait_ready, st.port,
                                     plan.host_check, wait)] = st
             for fut, st in futures.items():
@@ -208,6 +227,7 @@ class InstanceManager:
             st.detail = self._failure_reason(st)
 
     def stop(self) -> None:
+        self._stopping = True
         for st in self.states:
             if st.process is not None:
                 st.process.stop()

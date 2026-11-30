@@ -21,15 +21,6 @@ RANK_WILDCARD = 3
 RANK_UNAVAILABLE = 4
 RANK_LOOPBACK = 5
 
-_KIND_NAMES = {
-    "ethernet": "以太网",
-    "wifi": "Wi-Fi",
-    "vpn": "VPN",
-    "virtual": "虚拟网卡",
-    "other": "网卡",
-    "loopback": "回环",
-    "wildcard": "所有网卡",
-}
 
 #: 网卡类型图标（emoji）。选择依据：语义直接、Segoe UI Emoji 覆盖稳定。
 _KIND_ICONS = {

@@ -3,6 +3,44 @@
 本项目版本格式：`主版本.次版本.修订`，按版本倒序分节。
 版本号唯一定义在 [`core/__init__.py`](core/__init__.py) 的 `APP_VERSION`，界面标题与打包产物名均从它派生，不要在多处改。
 
+## [1.8.1] - 2026-11-30
+
+本轮是**全面审核**（流程通畅 / 模块化 / 死代码），目标只有两个：跑得更稳、代码更好接。
+
+### 稳定性（都是"看起来卡死"那类）
+
+- **队列心跳会永久停摆**：`_drain_queues` 的 `after(150)` 续订写在 try 之后，
+  任一事件处理器抛错就跳过续订——日志、健康状态、启动收口从此不再刷新，窗口还能拖但逻辑已死。
+  现在拆出 `_dispatch_event` 逐事件兜底（记日志 + 写 crash 报告），续订放进 `finally`。
+- **配置写失败会卡住退出**：`on_close` 顺序执行到 `_save()` 时若磁盘满/只读抛 `OSError`，
+  `destroy()` 永远到不了。现在 `_save` 自己吞异常只记日志，退出流程 `finally` 保证关窗。
+- **启动途中停止/关窗会漏进程**：`InstanceManager` 增加 `_stopping` 标记，探测前后各确认一次，
+  剩余地址标记「启动已取消」不再拉起；`_wait_all` 容忍启动途中被停止、`process` 已置空的地址
+  （此前会踩 `assert` 直接抛错）。
+- 健康检查文案区分「所有地址无响应」与「部分地址无响应」。
+
+### 死代码清理
+
+- 删除零引用符号：`netutil.wait_port_open`、`qr.Matrix.apply_mask`、`DufsProcess.exited`、
+  `theme._install_check_indicator`（旧 ttk 复选框方案残留，已由 `ThemedCheckbutton` 取代）、
+  `BindCheckList.select_all`、`netif._KIND_NAMES`、`roundrect._rounded_png`、
+  `_ELEMENT_SEQ` / `_IMAGE_REFS`、`_RoundItems.fill/bg`、`layout.log_scrollbars`。
+- `DufsRuntime` 去掉 `process / running / pid / status_text`：那是单实例时代的第二份"是否在运行"，
+  与 `InstanceManager` 冲突，且从未被调用；运行时对象只负责"用哪个 dufs、什么版本"。
+- `app.py` 里未被使用的 `APP_VERSION` 导入改为真正使用：启动日志第一行显示 `Dufs GUI v<版本>`，
+  用户报障时可直接对照。
+
+### 模块化
+
+- 状态配色统一为 `STATUS_COLORS` / `AUX_STATUS_COLORS`，状态行与底部 IP 摘要不再各写一份。
+- `_qr_urls()` 改为复用 `_address_rows()`：地址拼装回到唯一真源，只做过滤与去重。
+- `_start()` 复用 `_pick_dufs()`，去掉"临时选 dufs"里重复的 adopt + 报错文案。
+
+### 测试与工具
+
+- 245 项全绿（241 → 245）：新增启动中取消、队列心跳容错、保存失败不抛、关窗绕过保存失败。
+- `tools/gui_smoke.py` 22 项、外部全流程 29 项、极端场景 17 项均通过；pyflakes 无告警。
+
 ## [1.8.0] - 2026-11-30
 
 ### 多网卡：地址操作跟着链接走

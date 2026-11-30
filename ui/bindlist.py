@@ -143,15 +143,6 @@ class BindCheckList(ttk.Frame):
         from core.netif import default_binds
         self.set_selection(default_binds(self.items))
 
-    def select_all(self) -> None:
-        """「全部」：优先勾选所有具体网卡；没有具体网卡时退化为通配地址。"""
-        addresses = [item.address for item in self.items
-                     if item.bindable and item.address and not item.is_wildcard]
-        if not addresses:
-            addresses = [item.address for item in self.items
-                         if item.bindable and item.address]
-        self.set_selection(addresses)
-
     def focus_list(self) -> None:
         try:
             self.canvas.focus_set()
