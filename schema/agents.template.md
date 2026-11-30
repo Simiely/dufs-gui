@@ -1,6 +1,6 @@
 # AGENTS.md · dufs-gui 项目规则
 
-> 📌 **文档基线**：2026-11-30（`37c9cbe`）—— 启动异步化 + 日志上限 + 网卡可刷新（v1.7.0）
+> 📌 **文档基线**：2026-11-30（`900ffe7`）—— 场景走查第 1 轮：启动收口竞态、日志队列有界化（v1.7.0）
 > 更新文档/代码后请更新此行（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 >
 > 本文件由 `tools/repo-kit/generate.py` 从 [`schema/agents.template.md`](schema/agents.template.md)
