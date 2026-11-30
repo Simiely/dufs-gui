@@ -1025,16 +1025,19 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
                 self.detail_vsb.grid()
             else:
                 self.detail_vsb.grid_remove()
-            if force_expand:
-                self.detail_expanded = True
+        except Exception:  # noqa: BLE001 - 细节失败不应挡住下面的显示
+            pass
+        # 显示动作单独兜底：上面任何装饰性操作出错，都不能把失败详情藏起来
+        if force_expand:
+            self.detail_expanded = True
+        try:
             self.detail_holder.grid()
             self._render_detail_body()
-            try:
-                # 滚动复位属于"锦上添花"，失败也不能挡住详情区显示
-                self.detail_text.yview_moveto(0)
-            except Exception:  # noqa: BLE001
-                pass
-        except Exception:
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self.detail_text.yview_moveto(0)
+        except Exception:  # noqa: BLE001 - 桩环境没有这个方法
             pass
 
     # ---------------- 日志 ----------------

@@ -564,6 +564,8 @@ class RoundPanel(tk.Canvas):
             self.itemconfigure(self._win, width=w - 2 * i)
 
     def _on_body(self, event=None):
+        if self._expand:
+            return          # 高度由 grid 分配，不要按内容反推（会和布局抢）
         try:
             need = self.body.winfo_reqheight() + 2 * self._inset
         except Exception:

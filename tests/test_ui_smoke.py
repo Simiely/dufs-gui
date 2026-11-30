@@ -531,6 +531,9 @@ class UiSmokeTest(unittest.TestCase):
         fixed._on_configure(SimpleNamespace(width=400, height=180))
         self.assertEqual(fixed._item_opts[fixed._win].get("height"), 180 - 2 * fixed._inset,
                          "expand 卡片必须撑满格子，否则日志区留白")
+        # expand 卡片的高度由 grid 分配，_on_body 不得按内容反推（否则和布局抢）
+        fixed._on_body()
+        self.assertEqual(fixed.cget("height"), 180, "expand 卡片不应被内容高度改写")
 
     def test_start_summary_logged_once(self):
         """部分失败时汇总只记一行：重复的汇总会让人以为启动了两次。"""
