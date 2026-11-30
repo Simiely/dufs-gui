@@ -138,6 +138,8 @@ tests/             标准库 unittest；tk_stub.py 提供无 tkinter 环境下�
 | [子进程继承 DLL 搜索路径](docs/问题记录/问题：子进程继承DLL搜索路径导致dufs无法启动.md) | `Popen` 前 `SetDllDirectoryW(None)` 并清 PATH |
 | [下拉列表/复选框深色不可见](docs/问题记录/问题：ttk下拉列表与复选框在深色下不可见.md) | 下拉是原生 Listbox；clam 对勾是硬编码深色 |
 | [弹窗内容被裁切](docs/问题记录/问题：弹窗内容超出固定尺寸被裁切.md) | withdrawn 时 `winfo_reqheight()` 不可靠；固定 760 高 + Canvas 滚动兜底 |
+| [启动未收口时退出事件放出配置控件](docs/问题记录/问题：启动未收口时退出事件提前放出配置控件.md) | `_starting` 期间退出事件只记状态，收口统一交给 `_on_start_done` |
+| [日志队列无界导致内存增长](docs/问题记录/问题：日志队列无界导致内存增长.md) | 队列有界 + 诊断行可丢 + 控制事件不丢；recent 独立维护 |
 
 ## 四、与 knowledge-base 的衔接
 

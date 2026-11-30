@@ -33,6 +33,8 @@
 - [dufs 因 --assets 目录缺 index.html 直接拒绝启动](./docs/问题记录/问题：dufs因assets目录缺少index.html拒绝启动.md) — index.html 是 dufs 启动校验层的硬门槛，缺了 bail，而 css/js 缺失可以运行时回退。
 - [子进程继承 bootloader 的 DLL 搜索路径，外部 dufs.exe 起不来](./docs/问题记录/问题：子进程继承DLL搜索路径导致dufs无法启动.md) — PyInstaller 把库搜索路径指向 _MEIPASS，该设置会被 Popen 出来的子进程继承。
 - [弹窗写死尺寸，新增控件后底部被裁掉](./docs/问题记录/问题：弹窗内容超出固定尺寸被裁切.md) — 固定 geometry 撑不下新增行；withdraw 状态下 winfo_reqheight 返回 1，也不可用作依据。
+- [启动线程未收口时，退出事件提前放出配置控件](./docs/问题记录/问题：启动未收口时退出事件提前放出配置控件.md) — 异步启动期间收到进程退出事件，若按"全部退出"收口 UI，会在「启动中」出现一段可编辑配置的窗口期。
+- [日志队列无界，高频请求下内存无界增长](./docs/问题记录/问题：日志队列无界导致内存增长.md) — dufs 每请求一行日志，消费端 150ms 一拍；队列必须区分"可丢的诊断行"与"不可丢的控制事件"。
 - [中文 .bat 存成 UTF-8 会被 cmd 逐行当命令执行](./docs/问题记录/问题：UTF-8编码的中文bat被cmd当成命令执行.md) — 中文 Windows 的 cmd 按代码页解码批处理，UTF-8 汉字解成乱码碎片后落在命令名位置。
 - [spec 文件里没有 OS 全局变量，写了就 NameError 中断打包](./docs/问题记录/问题：spec文件里OS变量未定义导致打包中断.md) — spec 由 exec 执行，PyInstaller 只注入少数全局名，判断系统必须自己 import os。
 - [ttk 下拉弹层与勾选框的配色不吃 ttk.Style](./docs/问题记录/问题：ttk下拉列表与复选框在深色下不可见.md) — 下拉是原生 tk.Listbox，clam 的对勾是硬编码深色，两条都不能用 ttk 主题改。
