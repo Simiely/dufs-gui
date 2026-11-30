@@ -62,9 +62,9 @@ related: []
 | C-ID | 能力 | 真源 |
 |---|---|---|
 | C-25 | 运行日志：实时追加、2000 行上限批量裁剪、底部跟随、清空 / 导出 | `app.py::_log/_clear_log/_export_log` |
-| C-26 | 地址列表：网址优先 + 网卡弱化注释，点击复制，超容量提示「还有 N 个」 | `ui/addrlist.py`、`app.py::_address_rows` |
-| C-27 | 二维码：运行地址优先、多地址切换、复制链接 / 保存 PNG | `ui/dialog.py::build_qr_window`、`app.py::_qr_urls` |
-| C-28 | 复制地址：运行中用实际地址，未运行用配置地址（多条换行拼接） | `app.py::_copy_url` |
+| C-26 | 地址列表：网址优先 + 网卡弱化注释；每行右侧「打开 / 复制 / 二维码」，点空白也复制，超容量提示「还有 N 个」 | `ui/addrlist.py`、`app.py::_address_rows` |
+| C-27 | 二维码：按行打开（默认该行地址）、多地址切换、复制链接 / 保存 PNG | `ui/dialog.py::build_qr_window`、`app.py::_open_qr_for` |
+| C-28 | 复制地址：按行复制该地址（运行中/预览都用该行 URL） | `app.py::_copy_one_url` |
 | C-29 | 高级设置弹窗：分组卡片 + 滚动，运行中提示「停止后生效」 | `ui/advanced.py` |
 | C-30 | 网页覆盖：汉化 + 去彩条 + 标题/favicon 注入 + 缓存版本号，失败逐项降级 | `core/webtweak.py::prepare_overlay` |
 | C-31 | 崩溃兜底：excepthook / 线程异常 / Tk 回调异常落盘 crash.log | `core/crashlog.py`、`app.py::report_callback_exception` |

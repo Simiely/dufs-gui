@@ -301,7 +301,7 @@ class UiSmokeTest(unittest.TestCase):
                 wait_start_done(self.gui)
                 self.assertTrue(self.gui.proc.running, "服务应处于运行状态")
                 self.assertTrue(self.gui.v_status.get().startswith("运行中"))
-                self.assertTrue(self.gui.v_url.get().endswith("/files/"))
+                self.assertTrue(self.gui._address_rows()[0][0].endswith("/files/"))
                 self.assertEqual(self.gui.btn_start["state"], "disabled")
                 self.assertEqual(self.gui.btn_stop["state"], "normal")
 
@@ -310,8 +310,8 @@ class UiSmokeTest(unittest.TestCase):
                 self.assertEqual(self.gui.v_status.get(), "未启动")
                 self.assertEqual(self.gui.btn_start["state"], "normal")
 
-    def test_open_browser_when_idle_has_feedback(self):
-        """未运行点「打开网页」不能静默无反应。"""
+    def test_open_url_when_idle_has_feedback(self):
+        """未运行时点某行的「打开」不能静默无反应。"""
         self.gui._stop(silent=True)
         opened = []
         infos = []
@@ -323,7 +323,7 @@ class UiSmokeTest(unittest.TestCase):
         app_module.dialogs.show_info = lambda parent, title, msg: infos.append((title, msg))
         self.gui._log = lambda line: logs.append(line)
         try:
-            self.gui._open_browser()
+            self.gui._open_url("http://127.0.0.1:5000/")
         finally:
             app_module.webbrowser.open = orig_open
             app_module.dialogs.show_info = orig_info
@@ -331,6 +331,29 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(opened, [], "未运行时不应打开浏览器")
         self.assertTrue(infos and "服务未运行" in infos[-1][0])
         self.assertTrue(any("服务未运行" in x for x in logs))
+
+    def test_open_url_opens_that_row_only(self):
+        """多网卡时打开的是被点的那一行，不是第一个地址。"""
+        from core.instances import InstanceState
+
+        states = [
+            InstanceState(bind="10.0.0.2", label="以太网",
+                          url="http://10.0.0.2:5000/", port=5000, status="运行中"),
+            InstanceState(bind="127.0.0.1", label="仅本机",
+                          url="http://127.0.0.1:5000/", port=5000, status="运行中"),
+        ]
+        for st in states:      # running 需要真实进程对象，这里只关心 URL 匹配
+            st.process = mock.Mock(running=True)
+        self.gui.manager.states = states
+        opened = []
+        orig = app_module.webbrowser.open
+        app_module.webbrowser.open = lambda url, *a, **k: opened.append(url)
+        try:
+            self.gui._open_url("http://127.0.0.1:5000/")
+        finally:
+            app_module.webbrowser.open = orig
+            self.gui.manager.states = []
+        self.assertEqual(opened, ["http://127.0.0.1:5000/"])
 
     def test_export_log_failure_is_reported(self):
         """保存路径不可写时要给可读提示，不能抛到回调层。"""
@@ -490,20 +513,27 @@ class UiSmokeTest(unittest.TestCase):
         self.assertNotIn("effective_window_title", src)
         self.assertNotIn("v_window_title", src)
 
-    def test_qr_button_is_text_outline(self):
-        """二维码入口是文字 + 描边按钮，尺寸与 32px 控件一致。"""
-        from ui.roundrect import RoundButton
+    def test_addr_rows_offer_three_actions(self):
+        """打开 / 复制 / 二维码挂在每一行上；只有运行中的地址才允许打开。"""
+        from ui.addrlist import ACTIONS
 
-        btn = self.gui.btn_qr
-        self.assertIsInstance(btn, RoundButton)
-        self.assertEqual(btn.text, "二维码")
-        self.assertEqual(int(btn.cget("width")), 74)
-        self.assertEqual(int(btn.cget("height")), 32)
-        self.assertEqual(btn["state"], "normal")
+        al = self.gui.addr_list
+        chips, width = al._draw_actions(0, 400, "预览")
+        self.assertEqual([c["key"] for c in reversed(chips)],
+                         [key for key, _, _ in ACTIONS],
+                         "一行的动作顺序应为 打开 / 复制 / 二维码")
+        self.assertFalse(next(c for c in chips if c["key"] == "open")["enabled"],
+                         "未运行时「打开」应置灰")
+        self.assertTrue(all(c["enabled"] for c in chips if c["key"] != "open"))
+        self.assertGreater(width, 80, "动作区要占得住位，链接据此让出宽度")
+
+        running, _ = al._draw_actions(0, 400, "运行中")
+        self.assertTrue(next(c for c in running if c["key"] == "open")["enabled"])
+        al.delete("all")
 
     def test_round_button_states(self):
         """hover / pressed / disabled 状态必须有独立预渲染图。"""
-        btn = self.gui.btn_qr
+        btn = self.gui.btn_binds
         self.assertEqual(set(btn._images),
                          {"normal", "hover", "pressed", "disabled"})
         btn.set_state("disabled")
@@ -799,31 +829,36 @@ class UiSmokeTest(unittest.TestCase):
             self.gui.manager.states = []
             self.gui.bindlist.set_items(orig_items, orig_sel)
 
-    def test_copy_url_multi_idle_copies_all(self):
-        from core.netif import NetIf
+    def test_copy_one_url_copies_single(self):
+        """复制按行来：只复制被点的那一条，不再拼全部地址。"""
+        with mock.patch.object(self.gui, "clipboard_clear"), \
+                mock.patch.object(self.gui, "clipboard_append") as append:
+            self.gui._copy_one_url("http://10.4.240.16:5099/files/")
+        append.assert_called_once_with("http://10.4.240.16:5099/files/")
 
-        items = [NetIf("以太网", "10.4.240.16", 4, "ethernet", True),
-                 NetIf("回环", "127.0.0.1", 4, "loopback", True)]
-        orig_items = list(self.gui.bindlist.items)
-        orig_sel = self.gui.bindlist.selected()
-        orig_path = self.gui.v_path.get()
-        self.gui.v_port.set("5099")
-        self.gui.v_prefix.set("files")
+    def test_open_qr_for_row_starts_with_that_url(self):
+        """某一行的二维码默认就是这一行，其它地址仍可在弹窗里切换。"""
+        from core.instances import InstanceState
+
+        self.gui.manager.states = [
+            InstanceState(bind="10.0.0.2", label="以太网",
+                          url="http://10.0.0.2:5099/files/", port=5099, status="运行中"),
+            InstanceState(bind="127.0.0.1", label="仅本机",
+                          url="http://127.0.0.1:5099/files/", port=5099, status="运行中"),
+        ]
+        for st in self.gui.manager.states:   # running 需要进程对象在场
+            st.process = mock.Mock(running=True)
+        captured = {}
+        orig = app_module.dialogs.show_qr
+        app_module.dialogs.show_qr = \
+            lambda parent, url, urls=None: captured.update(url=url, urls=list(urls or []))
         try:
-            with tempfile.TemporaryDirectory() as td:
-                self.gui.v_path.set(td)
-                self.gui.bindlist.set_items(items, ["10.4.240.16", "127.0.0.1"])
-                self.gui.manager.states = []
-                with mock.patch.object(self.gui, "clipboard_clear"), \
-                        mock.patch.object(self.gui, "clipboard_append") as append:
-                    self.gui._copy_url()
-                append.assert_called_once_with(
-                    "http://10.4.240.16:5099/files/\n"
-                    "http://127.0.0.1:5099/files/")
+            self.gui._open_qr_for("http://127.0.0.1:5099/files/")
         finally:
-            self.gui.v_path.set(orig_path)
-            self.gui.bindlist.set_items(orig_items, orig_sel)
-            self.gui._refresh_preview()
+            app_module.dialogs.show_qr = orig
+            self.gui.manager.states = []
+        self.assertEqual(captured["url"], "http://127.0.0.1:5099/files/")
+        self.assertIn("http://10.0.0.2:5099/files/", captured["urls"])
 
     def test_bind_dialog_confirm_and_empty_disabled(self):
         from core.netif import NetIf
@@ -1144,7 +1179,7 @@ class UiSmokeTest(unittest.TestCase):
                     self.gui._open_binds()
                 self.assertEqual(self.gui.bindlist.selected(), ["127.0.0.1"])
                 self.assertEqual(self.gui._aux_full, "127.0.0.1")
-                self.assertEqual(self.gui.v_url.get(),
+                self.assertEqual(self.gui._address_rows()[0][0],
                                  "http://127.0.0.1:5099/files/")
                 self.assertEqual(self.gui._qr_urls(),
                                  ["http://127.0.0.1:5099/files/"])

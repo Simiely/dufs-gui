@@ -156,6 +156,28 @@ def main() -> int:
                 print("   HTTP 取文件失败：", e)
             check("HTTP 能取到共享文件", ok, f"127.0.0.1:{port}")
 
+            # 地址行自带动作：打开 / 复制 / 二维码，且不越出右边界
+            al = gui.addr_list
+            chips = list(al._pills[0]["chips"]) if al._pills else []
+            order = [c["key"] for c in sorted(chips, key=lambda c: c["x0"])]
+            check("地址行自带三个动作", order == ["open", "copy", "qr"], str(order))
+            check("动作不越出列表右边界",
+                  bool(chips) and max(c["x1"] for c in chips) <= al.winfo_width() - 1,
+                  f'{max((c["x1"] for c in chips), default=0)} vs {al.winfo_width()}')
+            if chips:
+                row = al._pills[0]
+                copy_chip = next(c for c in chips if c["key"] == "copy")
+                al.event_generate("<Button-1>",
+                                  x=int((copy_chip["x0"] + copy_chip["x1"]) / 2),
+                                  y=int(row["y"] + 10))
+                pump(gui, 0.2)
+                try:
+                    clip = gui.clipboard_get()
+                except Exception:  # noqa: BLE001
+                    clip = ""
+                check("点「复制」只复制该行地址",
+                      clip == f"http://127.0.0.1:{port}/", clip)
+
             gui._stop()
             pump(gui, 0.5)
             with socket.socket() as s:

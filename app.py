@@ -551,13 +551,6 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         if getattr(self, "_preview_suspended", False):
             # 载入配置期间由 load_to_form 统一收口，避免二十多次重复重建
             return
-        cfg = self.current_config()
-        if not self.manager.running:
-            binds = cfg.effective_binds()
-            if binds and cfg.share_path:
-                self.v_url.set(cfg.url())
-            else:
-                self.v_url.set("—")
         self._refresh_addr_list()
 
     # ---------------- 方案 ----------------
@@ -854,8 +847,6 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         if not silent:
             self._log("已停止服务")
             self._refresh_preview()
-        else:
-            self.v_url.set("—")
         if self.adv_win is not None:
             try:
                 self._refresh_adv_hint()
@@ -902,8 +893,6 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
                          bg=self.colors["panel"], fg=self.colors["muted"],
                          font=fonts()["caption"], anchor="w").grid(
                     row=len(shown), column=0, sticky="w", pady=(2, 0))
-            urls = [st.url for st in states if st.status in ("运行中", "无响应")]
-            self.v_url.set("  ".join(urls) if urls else "—")
         self._status_rows_count = len(shown)
         if not shown:
             # Tk 不会因为子控件被销毁而缩小父 Frame 的请求高度（pack / grid 都一样，
@@ -916,13 +905,15 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         self._refresh_addr_list()
 
     # ---------------- 浏览器 / 剪贴板 ----------------
-    def _open_browser(self) -> None:
-        running = self.manager.running_states
-        if not running:
+    def _open_url(self, url: str) -> None:
+        """打开某一行地址：只有该地址真在服务时才开浏览器。"""
+        if not url:
+            return
+        if url not in {st.url for st in self.manager.running_states}:
             self._log("服务未运行，请先开启共享")
             dialogs.show_info(self, "服务未运行", "请先开启共享，再打开网页。")
             return
-        webbrowser.open(running[0].url)
+        webbrowser.open(url)
 
     def _qr_urls(self) -> list[str]:
         """所有可访问地址：运行中用实际监听地址，未运行用配置地址。
@@ -940,23 +931,18 @@ class DufsGui(FormStateMixin, MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
                 result.append(url)
         return result
 
-    def _open_qr(self) -> None:
-        """二维码内容必须与实际共享地址一致；多地址时弹窗内可切换。"""
+    def _open_qr_for(self, url: str) -> None:
+        """某一行的二维码：默认就是这一行，弹窗里仍可切到其它地址。"""
         urls = self._qr_urls()
-        if not urls:
+        if url and url not in urls:
+            urls.insert(0, url)
+        target = url or (urls[0] if urls else "")
+        if not target:
             self.v_status.set("没有可生成二维码的共享地址")
             self._set_status_color("warn")
             self._log("未选择网卡或共享目录，无法生成二维码")
             return
-        dialogs.show_qr(self, urls[0], urls=urls)
-
-    def _copy_url(self) -> None:
-        # 与二维码同源：运行中用实际监听地址，未运行用全部配置地址
-        urls = self._qr_urls()
-        text = "\n".join(urls) if urls else self.v_url.get()
-        self.clipboard_clear()
-        self.clipboard_append(text)
-        self._log(f"已复制：{text}")
+        dialogs.show_qr(self, target, urls=urls or None)
 
     def _open_share_dir(self) -> None:
         """用资源管理器打开当前共享根目录（文件则打开父目录并选中）。"""

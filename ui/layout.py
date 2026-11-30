@@ -152,6 +152,8 @@ class MainLayoutMixin:
         self.lbl_addr_count.grid(row=0, column=1, sticky="e")
 
         self.addr_list = AddressList(box, on_copy=self._copy_one_url,
+                                     on_open=self._open_url,
+                                     on_qr=self._open_qr_for,
                                      on_overflow=self._on_addr_overflow)
         self.addr_list.grid(row=1, column=0, sticky="nsew")
 
@@ -213,33 +215,18 @@ class MainLayoutMixin:
         self.dot.grid(row=1, column=0, sticky="nw", padx=(0, SPACE["sm"]))
         self.lbl_status = ttk.Label(box, textvariable=self.v_status,
                                     style="Card.TLabel", font=ui_font(11, "bold"))
-        self.lbl_status.grid(row=1, column=1, sticky="w")
-        # 网址只在左栏展示；这里保留状态与操作，避免同屏重复表达
-        # 文字 + 1px 描边的二维码入口；圆角 8px，hover/pressed 有状态
-        self.btn_qr = RoundButton(box, "二维码", command=self._open_qr,
-                                  width=74, height=32, radius=8, kind="outline",
-                                  bg=DARK["panel"], font=ui_font(9, "bold"))
-        self.btn_qr.grid(row=1, column=2, sticky="e", padx=(SPACE["sm"], 0))
+        self.lbl_status.grid(row=1, column=1, columnspan=2, sticky="w")
+        # 打开 / 复制 / 二维码都挂到「共享地址」的每一行上（见 ui/addrlist.py）：
+        # 多网卡时动作必须对应到具体链接，全局按钮只会打开第一个地址，容易开错。
 
         self.status_rows_host = tk.Frame(box, bg=DARK["panel"])
         self.status_rows_host.grid(row=2, column=0, columnspan=3, sticky="ew",
                                    pady=(SPACE["xs"], 0))
         self.status_rows_host.columnconfigure(0, weight=1)
 
-        ops = ttk.Frame(box, style="Card.TFrame")
-        ops.grid(row=3, column=0, columnspan=3, sticky="w", pady=(SPACE["sm"], 0))
-        self.btn_open = RoundButton(ops, "打开网页", command=self._open_browser,
-                                    width=80, height=28, radius=8, kind="outline",
-                                    bg=DARK["panel"], font=ui_font(9))
-        self.btn_open.pack(side="left", padx=(0, SPACE["sm"]))
-        self.btn_copy = RoundButton(ops, "复制地址", command=self._copy_url,
-                                    width=80, height=28, radius=8, kind="outline",
-                                    bg=DARK["panel"], font=ui_font(9))
-        self.btn_copy.pack(side="left")
-
         # 失败详情：没有失败时整块 grid_remove（不占空白），有失败才出现
         self.detail_holder = tk.Frame(box, bg=DARK["panel"])
-        self.detail_holder.grid(row=4, column=0, columnspan=3, sticky="ew",
+        self.detail_holder.grid(row=3, column=0, columnspan=3, sticky="ew",
                                 pady=(SPACE["sm"], 0))
         self.detail_holder.columnconfigure(0, weight=1)
         dhead = tk.Frame(self.detail_holder, bg=DARK["panel"])

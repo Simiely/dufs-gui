@@ -44,7 +44,6 @@ class FormStateMixin:
         self.v_dufs = tk.StringVar(value="")
         self.v_profile = tk.StringVar(value="")
         self.v_status = tk.StringVar(value="未启动")
-        self.v_url = tk.StringVar(value="—")
         #: 浏览器标签页标题（空 = dufs 官方标题）
         self.v_web_title = tk.StringVar(value="")
         #: 自定义 favicon.ico 路径（空 = 官方图标）
