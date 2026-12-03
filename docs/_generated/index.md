@@ -30,6 +30,13 @@ related: []
 | 页面 | kind | status | owner | tier | source |
 |---|---|---|---|---|---|
 | [Dufs GUI 文档索引](../index.md) | index | active | @simiely | normal | `README.md` |
+| [知识总结：dufs-gui 的技术事实与不变量](../知识总结.md) | note | active | @simiely | normal | `core/server.py` |
+
+### explanation
+
+| 页面 | kind | status | owner | tier | source |
+|---|---|---|---|---|---|
+| [经验总结：dufs-gui 的失败模式与做法](../经验总结.md) | note | active | @simiely | normal | `DEVELOPMENT.md` |
 
 ## Reports
 
@@ -68,7 +75,9 @@ related: []
 | id | 标题 | type | kind | status |
 |---|---|---|---|---|
 | `docs.build` | [打包、产物校验与供应链](../打包与供应链.md) | how-to | standard | active |
+| `docs.experience-summary` | [经验总结：dufs-gui 的失败模式与做法](../经验总结.md) | explanation | note | active |
 | `docs.index` | [Dufs GUI 文档索引](../index.md) | reference | index | active |
+| `docs.knowledge-summary` | [知识总结：dufs-gui 的技术事实与不变量](../知识总结.md) | reference | note | active |
 | `docs.usage` | [使用指南：配置项、打包流程与排障的完整说明](../使用指南.md) | how-to | standard | active |
 | `pitfall.assets-needs-index-html` | [dufs 因 --assets 目录缺 index.html 直接拒绝启动](../问题记录/问题：dufs因assets目录缺少index.html拒绝启动.md) | explanation | pitfall | resolved |
 | `pitfall.bat-utf8-cmd` | [中文 .bat 存成 UTF-8 会被 cmd 逐行当命令执行](../问题记录/问题：UTF-8编码的中文bat被cmd当成命令执行.md) | explanation | pitfall | resolved |

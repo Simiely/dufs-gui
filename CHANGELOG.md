@@ -3,6 +3,19 @@
 本项目版本格式：`主版本.次版本.修订`，按版本倒序分节。
 版本号唯一定义在 [`core/__init__.py`](core/__init__.py) 的 `APP_VERSION`，界面标题与打包产物名均从它派生，不要在多处改。
 
+## [Unreleased] - 2026-12-03
+
+工具链与文档整理，不改运行时代码，不升版本：
+
+- repo-kit 2.7.0 → 2.10.0（单项目规范 3.0.0）：更新 check / generate / updater 与
+  frontmatter schema，重生成 `AGENTS.md`、`llms.txt`、`docs/_generated/*`；
+  `schema/taxonomy.json` 版本同步到 2.10.0。
+- 新增[知识总结](docs/知识总结.md)：项目边界、进程模型、路径与配置、启动链路、
+  dufs 上游契约、打包形态与验证入口。
+- 新增[经验总结](docs/经验总结.md)：16 类失败模式按「现象 → 根因 → 做法 → 避免」归纳。
+- [文档索引](docs/index.md) 修正问题记录数量（14 → 16），并挂入两篇总结。
+- 验证：253 条测试通过；`check_repo` / `generate --check` / kit lock 均 PASS。
+
 ## [1.8.4] - 2026-11-30
 
 `--selftest` 在重定向输出时会崩，并连带把「崩溃」变成「卡死」——两个问题叠在一起：

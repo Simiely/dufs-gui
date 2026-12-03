@@ -19,6 +19,7 @@ related: []
 
 | 目标 id / 技能 | 来源 id | 关系 | 来源页面 |
 |---|---|---|---|
+| `docs.experience-summary` | [知识总结：dufs-gui 的技术事实与不变量](../知识总结.md) | see-also | `docs/知识总结.md` |
 | `docs.usage` | [dufs 因 --assets 目录缺 index.html 直接拒绝启动](../问题记录/问题：dufs因assets目录缺少index.html拒绝启动.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：dufs因assets目录缺少index.html拒绝启动.md` |
 | `docs.usage` | [中文 .bat 存成 UTF-8 会被 cmd 逐行当命令执行](../问题记录/问题：UTF-8编码的中文bat被cmd当成命令执行.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：UTF-8编码的中文bat被cmd当成命令执行.md` |
 | `docs.usage` | [圆角卡片锁死内容高度，动态行被卡片下边缘裁掉](../问题记录/问题：圆角卡片锁死内容高度导致动态行被裁切.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：圆角卡片锁死内容高度导致动态行被裁切.md` |

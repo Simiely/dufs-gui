@@ -9,7 +9,7 @@ owner: "@simiely"
 topics: [governance]
 source_type: doc
 source: README.md
-last_reviewed: 2026-11-16
+last_reviewed: 2026-12-03
 related: []
 ---
 # 文档索引
@@ -28,9 +28,14 @@ related: []
 - [DEVELOPMENT](../DEVELOPMENT.md) — 架构说明与关键问题
 - [AGENTS](../AGENTS.md) — AI / 维护者入口（由模板生成）
 
+## 总结
+
+- [知识总结](知识总结.md) — 技术事实与不变量：进程模型、路径、dufs 契约、打包形态
+- [经验总结](经验总结.md) — 16 类失败模式的「现象 → 根因 → 做法 → 避免」
+
 ## 踩坑（一坑一篇）
 
-- [问题记录](问题记录/) — 目录：14 篇，含现象、根因、检测方法、规避与恢复
+- [问题记录](问题记录/) — 目录：16 篇，含现象、根因、检测方法、规避与恢复
 
 ## 报告（一次性，已归档）
 
