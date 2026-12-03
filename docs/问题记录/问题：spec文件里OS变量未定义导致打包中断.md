@@ -18,6 +18,9 @@ recover: 改为 import os 后判断 os.name == "nt"，重新打包。
 applies_to: [docs.usage]
 severity: medium
 related: []
+scope: general
+triggers:
+  - "when_writing: 改 PyInstaller spec 时"
 ---
 # 问题：spec 文件里 `OS` 变量未定义，打包直接中断
 

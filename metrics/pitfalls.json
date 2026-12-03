@@ -1,0 +1,98 @@
+{
+  "pitfall.assets-needs-index-html": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "pitfall.spec-os-undefined": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "pitfall.ttk-dark-widgets": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "pitfall.bat-utf8-cmd": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "pitfall.late-async-result-overwrites-stop": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "pitfall.exit-event-during-start": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "pitfall.canvas-card-height-pinned": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "pitfall.child-inherits-dll-path": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "pitfall.crashlog-grows-forever": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "pitfall.dialog-fixed-size": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "pitfall.log-queue-overflow": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "pitfall.retry-on-occupied-port": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "pitfall.port-edit-shows-fallback-url": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "pitfall.save-failure-blocks-exit": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "pitfall.container-keeps-requested-height": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "pitfall.queue-heartbeat-stops-on-error": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  }
+}

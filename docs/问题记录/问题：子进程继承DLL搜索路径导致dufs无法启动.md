@@ -18,6 +18,9 @@ recover: 同 avoid；已发布版本需要重新打包。
 applies_to: [docs.usage]
 severity: high
 related: []
+scope: general
+triggers:
+  - "when_calling: Popen 外部 exe 前"
 ---
 # 问题：子进程继承 DLL 搜索路径，外部 dufs.exe 可能启动失败
 

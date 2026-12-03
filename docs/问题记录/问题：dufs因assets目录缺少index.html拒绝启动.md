@@ -18,6 +18,9 @@ recover: 临时关掉网页美化即可恢复共享；补全 index.html 后重�
 applies_to: [docs.usage]
 severity: high
 related: []
+scope: version:0.47.0
+triggers:
+  - "before_task: 升级 dufs 或抓取网页资产前"
 ---
 # 问题：dufs 因 `--assets` 目录缺少 index.html 拒绝启动
 

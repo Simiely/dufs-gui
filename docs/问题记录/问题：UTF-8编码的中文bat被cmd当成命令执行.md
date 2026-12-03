@@ -18,6 +18,9 @@ recover: 用编辑器另存为 ASCII 或 ANSI 后重跑；已发布产物需重�
 applies_to: [docs.usage]
 severity: medium
 related: []
+scope: general
+triggers:
+  - "when_writing: 新增或修改 .bat 批处理时"
 ---
 # 问题：UTF-8 编码的中文 .bat 被 cmd 当成命令执行
 

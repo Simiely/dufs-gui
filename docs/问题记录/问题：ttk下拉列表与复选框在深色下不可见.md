@@ -18,6 +18,9 @@ recover: 按上述替换控件；不要在 ttk.Style 上继续加配置。
 applies_to: [docs.usage]
 severity: medium
 related: []
+scope: general
+triggers:
+  - "when_writing: 新增或调整 ttk 控件深色样式时"
 ---
 # 问题：ttk 下拉列表与复选框在深色主题下看不清
 
