@@ -1,6 +1,6 @@
 # AGENTS.md · dufs-gui 项目规则
 
-> 📌 **文档基线**：2026-11-30（`38edc65`）—— 自检重定向编码与无桌面弹窗（v1.8.4）
+> 📌 **文档基线**：2026-12-03（`bf74b90`）—— 升级 repo-kit 2.10.0 / spec 3.0.0，补充知识总结与经验总结
 > 更新文档/代码后请更新此行（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 >
 > 本文件由 `tools/repo-kit/generate.py` 从 [`schema/agents.template.md`](schema/agents.template.md)
