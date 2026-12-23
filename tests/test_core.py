@@ -147,16 +147,28 @@ class VersionTest(unittest.TestCase):
 class ConfigTest(unittest.TestCase):
     def test_args_and_roundtrip(self):
         cfg = ServerConfig(share_path="D:/share", port=8080, path_prefix="files",
-                           allow_delete=True, allow_upload=True, hidden=".git,*.log")
+                           allow_delete=True, allow_upload=True)
         args = cfg.to_args()
         self.assertIn("--path-prefix", args)
         self.assertIn("/files", args)
         self.assertIn("--allow-delete", args)
-        self.assertIn("--hidden", args)
         self.assertTrue(args[0].endswith("share"))
 
         back = ServerConfig.from_dict(cfg.to_dict())
         self.assertEqual(back.to_args(), args)
+
+    def test_removed_render_and_log_fields_are_ignored(self):
+        cfg = ServerConfig.from_dict({
+            "share_path": "D:/share", "hidden": ".git",
+            "render_mode": "单页应用 SPA", "save_log": True,
+            "log_path": "D:/access.log"})
+        for name in ("hidden", "render_mode", "save_log", "log_path"):
+            self.assertFalse(hasattr(cfg, name))
+            self.assertNotIn(name, cfg.to_dict())
+        args = cfg.to_args()
+        self.assertNotIn("--hidden", args)
+        self.assertNotIn("--render-index", args)
+        self.assertNotIn("--log-file", args)
 
     def test_readonly_by_default(self):
         cfg = ServerConfig(share_path="/tmp", allow_upload=False, allow_search=False,

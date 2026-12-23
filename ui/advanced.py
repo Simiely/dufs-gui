@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import tkinter as tk
 
-from core.config import RENDER_MODES
-
 from .theme import (DARK, SPACE, apply_dark, enable_windows_dark_titlebar,
-                    entry, fonts, label, option_menu, ui_font)
+                    entry, fonts, label, ui_font)
 from .widgets import FlatButton, FlatCheckbutton, FlatScrollbar
 from .winpos import center_on_parent
 
@@ -203,36 +201,6 @@ class AdvancedDialogMixin:
                 padx=(SPACE["sm"], 0), pady=(SPACE["xs"], 0))
             self.config_widgets.append(cb)
             adv_widgets.append(cb)
-
-        # ---- 文件与渲染 ----
-        box = card("文件与渲染")
-        field(box, 1, "隐藏规则", self.v_hidden)
-        hint(box, 2, "逗号分隔，支持通配，如 .git,*.log,tmp")
-        label(box, "渲染模式", bg="panel", fg="muted").grid(
-            row=3, column=0, sticky="w", pady=(SPACE["sm"], 0))
-        option_menu(box, self.v_render, list(RENDER_MODES), bg="panel",
-                    width=20).grid(row=3, column=1, sticky="w",
-                                   padx=(SPACE["sm"], 0),
-                                   pady=(SPACE["sm"], 0))
-
-        # ---- 运行日志 ----
-        box = card("运行日志")
-        cblog = FlatCheckbutton(box, text="同时保存日志到文件", bg="panel",
-                                variable=self.v_savelog,
-                                command=self._on_savelog_change)
-        cblog.grid(row=1, column=0, columnspan=3, sticky="w",
-                   pady=(SPACE["xs"], 0))
-        self.config_widgets.append(cblog)
-        adv_widgets.append(cblog)
-        label(box, "日志文件", bg="panel", fg="muted").grid(
-            row=2, column=0, sticky="w", pady=(SPACE["sm"], 0))
-        entry(box, textvariable=self.v_logpath, width=1).grid(
-            row=2, column=1, sticky="ew", padx=(SPACE["sm"], 0),
-            pady=(SPACE["sm"], 0), ipady=3)
-        FlatButton(box, "选择…", command=self._pick_log, width=5,
-                   kind="outline", bg="panel", font_spec=ui_font(9),
-                   padx=5, pady=4).grid(
-            row=2, column=2, padx=(SPACE["sm"], 0), pady=(SPACE["sm"], 0))
 
         # ---- HTTPS ----
         box = card("HTTPS")

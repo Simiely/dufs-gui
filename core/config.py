@@ -18,13 +18,6 @@ from . import webtweak
 #: 配置文件 schema 版本。v1 = 无版本号的旧配置；v2 = 增加版本号并规范化字段。
 CONFIG_VERSION = 2
 
-RENDER_MODES = {
-    "自动列表（默认）": "",
-    "静态站点 index.html": "--render-index",
-    "优先 index.html，否则列表": "--render-try-index",
-    "单页应用 SPA": "--render-spa",
-}
-
 
 def is_loopback_bind(bind: str) -> bool:
     """监听地址是否只对本机开放。
@@ -73,10 +66,6 @@ class ServerConfig:
     web_title: str = ""
     #: 自定义 favicon.ico 路径（空 = 官方图标）；同样在运行时覆盖。
     favicon_path: str = ""
-    hidden: str = ""
-    render_mode: str = "自动列表（默认）"
-    save_log: bool = False
-    log_path: str = ""
     tls_cert: str = ""
     tls_key: str = ""
     #: 访问口令（dufs 的 -a user:pass）。留空表示匿名访问（不鉴权），不做强制。
@@ -127,9 +116,6 @@ class ServerConfig:
             if flag:
                 args.append(opt)
 
-        if self.hidden.strip():
-            args += ["--hidden", self.hidden.strip()]
-
         if self.custom_ui:
             from .dufsbin import webui_dir
 
@@ -140,13 +126,6 @@ class ServerConfig:
                 assets = str(builtin) if builtin else None
             if assets and (Path(assets) / "index.html").is_file():
                 args += ["--assets", str(assets)]
-
-        render = RENDER_MODES.get(self.render_mode, "")
-        if render:
-            args.append(render)
-
-        if self.save_log and self.log_path.strip():
-            args += ["--log-file", self.log_path.strip()]
 
         if self.tls_cert.strip() and self.tls_key.strip():
             args += ["--tls-cert", self.tls_cert.strip(),
@@ -256,8 +235,6 @@ class ServerConfig:
             errs.append("端口需在 1-65535 之间")
         if bool(self.tls_cert.strip()) != bool(self.tls_key.strip()):
             errs.append("HTTPS 证书和私钥必须同时填写")
-        if self.save_log and not self.log_path.strip():
-            errs.append("勾选保存日志后需要指定日志文件路径")
         user = self.auth_user.strip()
         pwd = self.auth_pass
         if bool(user) != bool(pwd):

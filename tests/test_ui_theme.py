@@ -159,7 +159,7 @@ class DarkThemeContractTest(unittest.TestCase):
         self.assertIsNotNone(win)
         self._assert_dark_tree(win)
         checks = [w for w in _walk(win) if isinstance(w, FlatCheckbutton)]
-        self.assertEqual(len(checks), 8)
+        self.assertEqual(len(checks), 7)
         for cb in checks:
             self.assertEqual(int(cb.cget("indicatoron")), 0)
             self.assertIsNotNone(cb._img_un)

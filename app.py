@@ -17,7 +17,6 @@ from tkinter import filedialog
 
 from core import APP_VERSION, dufsbin, timing, webtweak
 from core.config import AppConfig, ServerConfig, load_config, save_config
-from core.dufsbin import app_data_dir
 from core.events import (ErrorOccurred, Log, StartFinished, StateChanged,
                          Stopped)
 from core.instances import InstanceStatus
@@ -182,19 +181,14 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         self.v_assets_dir = tk.StringVar(value="")
         self.v_web_title = tk.StringVar(value="")
         self.v_favicon_path = tk.StringVar(value="")
-        self.v_hidden = tk.StringVar(value="")
-        self.v_render = tk.StringVar(value="自动列表（默认）")
-        self.v_savelog = tk.BooleanVar(value=False)
-        self.v_logpath = tk.StringVar(value="")
         self.v_cert = tk.StringVar(value="")
         self.v_key = tk.StringVar(value="")
         self.v_auth_user = tk.StringVar(value="")
         self.v_auth_pass = tk.StringVar(value="")
         self.v_dufs = tk.StringVar(value="")
         self.v_status = tk.StringVar(value="未启动")
-        for v in (self.v_path, self.v_port, self.v_prefix, self.v_hidden,
-                  self.v_render, self.v_logpath, self.v_cert, self.v_key,
-                  self.v_custom_ui, self.v_assets_dir,
+        for v in (self.v_path, self.v_port, self.v_prefix, self.v_cert,
+                  self.v_key, self.v_custom_ui, self.v_assets_dir,
                   self.v_auth_user, self.v_auth_pass):
             v.trace_add("write", lambda *_: self._refresh_preview())
 
@@ -240,10 +234,6 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
             assets_dir=self.v_assets_dir.get(),
             web_title=self.v_web_title.get(),
             favicon_path=self.v_favicon_path.get().strip(),
-            hidden=self.v_hidden.get().strip(),
-            render_mode=self.v_render.get(),
-            save_log=self.v_savelog.get(),
-            log_path=self.v_logpath.get().strip(),
             tls_cert=self.v_cert.get().strip(),
             tls_key=self.v_key.get().strip(),
             auth_user=self.v_auth_user.get().strip(),
@@ -277,10 +267,6 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         self.v_assets_dir.set(cfg.assets_dir)
         self.v_web_title.set(cfg.web_title)
         self.v_favicon_path.set(cfg.favicon_path)
-        self.v_hidden.set(cfg.hidden)
-        self.v_render.set(cfg.render_mode)
-        self.v_savelog.set(cfg.save_log)
-        self.v_logpath.set(cfg.log_path)
         self.v_cert.set(cfg.tls_cert)
         self.v_key.set(cfg.tls_key)
         self.v_auth_user.set(cfg.auth_user)
@@ -765,11 +751,6 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
             self.v_port.set(str(free))
             self._log(f"端口 {port} 被占用，已切换到 {free}")
 
-    def _on_savelog_change(self) -> None:
-        if self.v_savelog.get() and not self.v_logpath.get().strip():
-            self.v_logpath.set(str(app_data_dir() / "dufs-access.log"))
-        self._refresh_preview()
-
     def _on_perm_change(self, var: tk.BooleanVar, _text: str) -> None:
         self._refresh_preview()
 
@@ -820,12 +801,6 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
             pass
 
     # ---------------- 文件选择 ----------------
-    def _pick_log(self) -> None:
-        p = filedialog.asksaveasfilename(defaultextension=".log",
-                                         initialfile="dufs-access.log")
-        if p:
-            self.v_logpath.set(p)
-
     def _pick_cert(self) -> None:
         p = filedialog.askopenfilename(
             title="选择证书文件",

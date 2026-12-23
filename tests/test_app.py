@@ -251,8 +251,7 @@ class LayoutAndRenderTest(AppTestBase):
             port=5210, path_prefix="/p", allow_upload=False, allow_delete=True,
             allow_search=False, allow_archive=False, allow_symlink=True,
             enable_cors=True, custom_ui=False, assets_dir="D:/skin",
-            web_title="标题", favicon_path="D:/fav.ico", hidden="secret",
-            render_mode="单页应用 SPA", save_log=True, log_path="D:/a.log",
+            web_title="标题", favicon_path="D:/fav.ico",
             tls_cert="D:/c.crt", tls_key="D:/c.key", auth_user="u",
             auth_pass="p")
         gui.load_to_form(cfg)
@@ -565,10 +564,8 @@ class ActionsTest(AppTestBase):
         self.assertEqual(gui.v_favicon_path.get(), "D:/picked.ico")
         self.assertEqual(gui.v_cert.get(), "D:/picked.ico")
         self.assertEqual(gui.v_key.get(), "D:/picked.ico")
-        with mock.patch.object(self.appmod.filedialog, "asksaveasfilename",
-                               return_value="D:/access.log"):
-            gui._pick_log()
-        self.assertEqual(gui.v_logpath.get(), "D:/access.log")
+        self.assertFalse(hasattr(gui, "_pick_log"))
+        self.assertFalse(hasattr(gui, "v_logpath"))
         with mock.patch.object(self.appmod.filedialog, "askdirectory",
                                return_value="D:/skin"), \
                 mock.patch.object(self.appmod.dufsbin, "validate_assets_dir",
@@ -620,12 +617,16 @@ class ActionsTest(AppTestBase):
         self.assertEqual(gui.v_port.get(), "5999")
         self.assertIn("端口 5123 被占用，已切换到 5999", self.log_text(gui))
 
-    def test_savelog_change_sets_default_path(self):
+    def test_removed_render_and_log_widgets_absent(self):
         gui = self.make_gui()
-        self.assertEqual(gui.v_logpath.get(), "")
-        gui.v_savelog.set(True)
-        gui._on_savelog_change()
-        self.assertTrue(gui.v_logpath.get().endswith("dufs-access.log"))
+        for name in ("v_hidden", "v_render", "v_savelog", "v_logpath",
+                     "_on_savelog_change", "_pick_log"):
+            self.assertFalse(hasattr(gui, name), f"应已移除 {name}")
+        gui._open_advanced()
+        self.addCleanup(lambda: gui.btn_adv_close.invoke()
+                        if gui.btn_adv_close is not None else None)
+        self.assertTrue(True, "高级设置可正常打开")
+        gui.btn_adv_close.invoke()
 
     def test_open_share_dir_actions(self):
         gui = self.make_gui()
@@ -686,7 +687,7 @@ class AdvancedDialogTest(AppTestBase):
             busy=True, level=Level.RUN)
         gui._render()
         gui._open_advanced()
-        self.assertEqual(len(gui._adv_widgets), 8)
+        self.assertEqual(len(gui._adv_widgets), 7)
         for cb in gui._adv_widgets:
             self.assertEqual(str(cb.cget("state")), "disabled")
         gui.btn_adv_close.invoke()
@@ -722,9 +723,10 @@ class AdvancedDialogTest(AppTestBase):
         walk(win)
         joined = "\n".join(texts)
         for section in ("网页外观（浏览器标签页）", "路径前缀", "网页端能力",
-                        "文件与渲染", "运行日志", "HTTPS",
-                        "访问口令（可选）", "网页皮肤", "dufs 程序"):
+                        "HTTPS", "访问口令（可选）", "网页皮肤", "dufs 程序"):
             self.assertIn(section, joined)
+        for removed in ("文件与渲染", "运行日志", "隐藏规则", "渲染模式"):
+            self.assertNotIn(removed, joined)
         self.assertIn("下次开启共享", gui.lbl_adv_hint.cget("text"))
         gui.v_web_title.set("我的共享")
         gui._apply_web_meta()
