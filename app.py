@@ -767,9 +767,17 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
     def _open_url(self, url: str) -> None:
         if not url:
             return
-        if url not in self.service.snapshot().running_urls:
-            self._log("服务未运行，请先开启共享")
-            dialogs.show_info(self, "服务未运行", "请先开启共享，再打开网页。")
+        snap = self.service.snapshot()
+        if url not in snap.running_urls:
+            if snap.running:
+                self._log("该共享地址当前未运行，请查看服务状态或失败详情")
+                dialogs.show_info(
+                    self, "该地址未运行",
+                    "这个共享地址当前未运行，请查看服务状态或失败详情。")
+            else:
+                self._log("服务未运行，请先开启共享")
+                dialogs.show_info(self, "服务未运行",
+                                  "请先开启共享，再打开网页。")
             return
         webbrowser.open(url)
 
