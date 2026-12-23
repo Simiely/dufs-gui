@@ -76,6 +76,15 @@ def share_dir_action(raw: str) -> tuple[str, Path | None, str]:
     return "dir", path, ""
 
 
+def _log_line_tag(line: str) -> str:
+    """下载/上传完成行用独立颜色，其余日志保持默认前景。"""
+    if line.startswith(("下载完成：", "打包下载完成：")):
+        return "download"
+    if line.startswith("上传完成："):
+        return "upload"
+    return ""
+
+
 def _fit_canvas_text(canvas, item: int, text: str,
                      max_width: int) -> tuple[str, bool]:
     """单行文本超宽时末尾省略；返回 (显示文本, 是否截断)。"""
@@ -847,10 +856,15 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         if not lines:
             return
         ts = time.strftime("%H:%M:%S")
-        text = "".join(f"[{ts}] {line}\n" for line in lines)
         follow = self._log_at_bottom()
         self.log_text.configure(state="normal")
-        self.log_text.insert("end", text)
+        for line in lines:
+            tag = _log_line_tag(line)
+            text = f"[{ts}] {line}\n"
+            if tag:
+                self.log_text.insert("end", text, (tag,))
+            else:
+                self.log_text.insert("end", text)
         self._log_lines += sum(line.count("\n") + 1 for line in lines)
         if self._log_lines > MAX_LOG_LINES:
             drop = self._log_lines - MAX_LOG_LINES + TRIM_CHUNK

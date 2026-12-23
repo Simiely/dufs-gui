@@ -273,6 +273,8 @@ class MainLayoutMixin:
             selectbackground=DARK["accent"],
             selectforeground=DARK["accent_fg"],
             padx=SPACE["xs"], pady=SPACE["xs"], highlightthickness=0)
+        self.log_text.tag_configure("download", foreground=DARK["accent"])
+        self.log_text.tag_configure("upload", foreground=DARK["ok"])
         self.log_text.grid(row=0, column=0, sticky="nsew")
         self.log_vsb = FlatScrollbar(well, orient="vertical",
                                      command=self.log_text.yview,

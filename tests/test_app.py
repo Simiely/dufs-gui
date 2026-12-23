@@ -467,6 +467,35 @@ class ActionsTest(AppTestBase):
             gui._drain_queues()
             err.assert_called_once_with(gui, "缺少 dufs", "详情")
 
+    def test_append_logs_colors_download_and_upload_lines(self):
+        gui = self.make_gui()
+        gui.log_text.configure(state="normal")
+        gui.log_text.delete("1.0", "end")
+        gui.log_text.configure(state="disabled")
+        gui._append_logs([
+            "下载完成：a.txt（来自 1.2.3.4） · 当前无下载",
+            "打包下载完成：docs/（zip 打包）（来自 1.2.3.4） · 当前无下载",
+            "上传完成：b.txt（来自 1.2.3.4） · 当前无上传",
+            "普通日志",
+        ])
+        self.assertEqual(gui.log_text.tag_cget("download", "foreground"),
+                         self.appmod.DARK["accent"])
+        self.assertEqual(gui.log_text.tag_cget("upload", "foreground"),
+                         self.appmod.DARK["ok"])
+        tags_by_text = {}
+        for lineno, line in enumerate(
+                gui.log_text.get("1.0", "end").splitlines(), start=1):
+            for marker in ("下载完成：a.txt", "打包下载完成",
+                           "上传完成：b.txt", "普通日志"):
+                if marker in line:
+                    tags_by_text[marker] = gui.log_text.tag_names(
+                        f"{lineno}.0")
+        self.assertIn("download", tags_by_text["下载完成：a.txt"])
+        self.assertIn("download", tags_by_text["打包下载完成"])
+        self.assertIn("upload", tags_by_text["上传完成：b.txt"])
+        self.assertNotIn("download", tags_by_text["普通日志"])
+        self.assertNotIn("upload", tags_by_text["普通日志"])
+
     def test_drain_queues_isolates_handler_and_render_errors(self):
         gui = self.make_gui()
         self.fake.events = [StateChanged("running"), StateChanged("stopped")]
