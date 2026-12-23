@@ -1,0 +1,101 @@
+# 打 tag v* 即出 onedir 安装包（exe + _internal）并发 Release。
+# 客户端在线更新读 app-releases 仓库的 dufs-gui/latest.json，资产指向这里的 Release。
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: windows-latest
+    env:
+      PYTHONIOENCODING: utf-8
+      DUFS_GUI_MODE: onedir
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 校验 tag 与 APP_VERSION 一致
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = $tag -replace '^v', ''
+          if ($version -notmatch '^\d+(\.\d+)+$') { throw "非法 tag：$tag" }
+          $line = Select-String -Path core/__init__.py -Pattern 'APP_VERSION = "([^"]+)"' |
+                  Select-Object -First 1
+          if (-not $line) { throw "core/__init__.py 里找不到 APP_VERSION" }
+          $app = $line.Matches[0].Groups[1].Value
+          if ($app -ne $version) { throw "tag=$version 与 APP_VERSION=$app 不一致" }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install pinned build dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+
+      - name: Fetch pinned dufs binary
+        run: python tools/fetch_dufs.py
+
+      - name: Build onedir
+        run: python -m PyInstaller --noconfirm --clean DufsGui.spec
+
+      - name: Selftest
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          $exe = Get-ChildItem dist -Recurse -Filter "DufsGui*.exe" |
+                 Where-Object { $_.Name -notlike "*-debug.exe" } |
+                 Select-Object -First 1
+          if (-not $exe) { throw "dist/ 下没有 DufsGui*.exe" }
+          if ($exe.Length -le 0) { throw "产物为空文件" }
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $out = cmd /c "`"$($exe.FullName)`" --selftest"
+          $code = $LASTEXITCODE
+          $text = ($out | Out-String)
+          Write-Host $text
+          if ($code -ne 0) { throw "selftest 退出码 $code" }
+          if ($text -notmatch "SELFTEST-OK") { throw "selftest 输出缺少 SELFTEST-OK" }
+          "EXE=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build metadata and zip
+        shell: pwsh
+        run: |
+          python tools/build_info.py "$env:EXE"
+          $dir = Split-Path -Parent $env:EXE
+          $zip = "DufsGui-$env:VERSION-win-x64.zip"
+          Remove-Item $zip -Force -ErrorAction SilentlyContinue
+          Compress-Archive -Path (Join-Path $dir '*') -DestinationPath $zip -CompressionLevel Optimal
+          $h = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "ZIP_SHA=$h" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Get-Item $zip | Select-Object Name,Length
+          Write-Output "SHA256=$h"
+
+      - name: Build app-releases manifest
+        shell: pwsh
+        run: |
+          python tools/make_manifest.py --version $env:VERSION --zip $env:ZIP `
+            --notes "onedir 安装包（exe + _internal 必须一起替换）；版本变更见 CHANGELOG.md。" `
+            --out release/latest.json
+          Get-Content release/latest.json
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v$env:VERSION"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $env:ZIP release/latest.json --clobber
+          } else {
+            gh release create $tag $env:ZIP release/latest.json `
+              --title "DufsGui v$env:VERSION" `
+              --notes "在线更新发布资产：DufsGui v$env:VERSION（onedir 安装包 + latest.json）。"
+          }
