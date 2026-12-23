@@ -66,8 +66,8 @@ class BindCheckList(tk.Frame):
         self.inner.bind("<MouseWheel>", self._on_wheel)
         self.canvas.bind("<Configure>", self._sync_width)
         self.canvas.bind("<MouseWheel>", self._on_wheel)
-        self.canvas.bind("<Up>", lambda _e: self._scroll_steps(1))
-        self.canvas.bind("<Down>", lambda _e: self._scroll_steps(-1))
+        self.canvas.bind("<Up>", self._key_up)
+        self.canvas.bind("<Down>", self._key_down)
 
     # ---------- 状态接口 ----------
     def cget(self, key):
@@ -225,6 +225,8 @@ class BindCheckList(tk.Frame):
                 "truncated": show_addr != full_addr or show_name != full_name}
         for widget in (row, addr, name):
             widget.bind("<Button-1>", lambda _e, i=index: self._click_row(i))
+        cb.bind("<Button-1>", lambda _e, i=index: self._focus_click(i),
+                add="+")
         for widget in (row, addr, name, cb):
             widget.bind("<MouseWheel>", self._on_wheel)
         cb.bind("<Up>", lambda _e, i=index: self._move_focus(i, -1))
@@ -302,12 +304,26 @@ class BindCheckList(tk.Frame):
                 pass
         return "break"
 
+    def _key_up(self, _event=None) -> str:
+        return self._scroll_steps(-1)
+
+    def _key_down(self, _event=None) -> str:
+        return self._scroll_steps(1)
+
     def _on_wheel(self, event) -> str:
         delta = getattr(event, "delta", 0)
         steps = int(-delta / 120)
         if steps == 0 and delta:
             steps = -1 if delta > 0 else 1
         return self._scroll_steps(steps)
+
+    def _focus_click(self, index: int) -> None:
+        if self._headless or not (0 <= index < len(self._rows)):
+            return
+        try:
+            self._rows[index]["cb"].focus_set()
+        except Exception:  # noqa: BLE001
+            pass
 
     def _click_row(self, index: int) -> None:
         if not self._enabled or not (0 <= index < len(self.items)):
@@ -317,6 +333,7 @@ class BindCheckList(tk.Frame):
             return
         self._vars[index].set(not self._vars[index].get())
         self._after_toggle(index)
+        self._focus_click(index)
 
     def _on_check(self, index: int) -> None:
         if not self._enabled or not (0 <= index < len(self.items)):
