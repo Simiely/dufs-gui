@@ -33,6 +33,10 @@ class MainLayoutMixin:
               font_spec=fonts()["title"]).grid(row=0, column=0, sticky="w")
         actions = tk.Frame(header, bg=DARK["bg"])
         actions.grid(row=0, column=1, sticky="e", padx=(SPACE["md"], 0))
+        self.btn_update = FlatButton(
+            actions, "检查更新", command=self._check_update, width=8,
+            kind="outline", bg="bg")
+        self.btn_update.pack(side="left", padx=(0, SPACE["sm"]))
         self.btn_start = FlatButton(actions, "开启共享", command=self._start,
                                     width=7, kind="accent", bg="bg")
         self.btn_start.pack(side="left")

@@ -915,6 +915,55 @@ class LogAndCloseTest(AppTestBase):
         self.assertFalse(gui._log_scroll_pending)
         self.assertEqual(gui._append_logs([]), None)
 
+    def test_update_button_source_mode_and_async_check_cancel(self):
+        import time
+        gui = self.make_gui()
+        self.assertEqual(gui.btn_update.cget("text"), "检查更新")
+        with mock.patch.object(self.appmod.updater, "running_from_install",
+                               return_value=False), \
+                mock.patch.object(self.appmod.dialogs, "show_info") as info:
+            gui._check_update()
+            info.assert_called_once()
+        self.assertFalse(gui._update_busy)
+
+        info = {"version": "1.8.15", "notes": "改进", "size": 1024,
+                "url": "https://e/x.zip", "sha256": "a" * 64}
+        with mock.patch.object(self.appmod.updater, "running_from_install",
+                               return_value=True), \
+                mock.patch.object(self.appmod.updater, "fetch_manifest",
+                                  return_value=info) as fetch, \
+                mock.patch.object(self.appmod.dialogs, "ask_yes_no",
+                                  return_value=False) as ask:
+            gui._check_update()
+            deadline = time.time() + 2
+            while gui._update_busy and time.time() < deadline:
+                gui._poll_update_results()
+                time.sleep(0.01)
+            gui._poll_update_results()
+            fetch.assert_called_once()
+            ask.assert_called_once()
+        self.assertFalse(gui._update_busy)
+        self.assertEqual(gui.btn_update.cget("text"), "检查更新")
+        text = self.log_text(gui)
+        self.assertIn("发现新版本 v1.8.15", text)
+        self.assertIn("已取消更新", text)
+
+    def test_update_error_and_ready_result_handling(self):
+        gui = self.make_gui()
+        gui._set_update_busy(True)
+        with mock.patch.object(self.appmod.dialogs, "show_error") as err:
+            gui._handle_update_result("update_failed", None,
+                                      self.appmod.updater.UpdateError("断网"))
+            err.assert_called_once()
+        self.assertFalse(gui._update_busy)
+        self.assertIn("更新失败：断网", self.log_text(gui))
+
+        gui._set_update_busy(True)
+        with mock.patch.object(gui, "after", return_value="after-id") as after:
+            gui._handle_update_result("update_ready", {"version": "1.8.15"}, None)
+            after.assert_called_once()
+        self.assertIn("正在更新到 v1.8.15", self.log_text(gui))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

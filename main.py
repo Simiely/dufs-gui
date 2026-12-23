@@ -45,6 +45,13 @@ if "--selftest" in sys.argv:
     print("SELFTEST-OK")
     sys.exit(0)
 
+# 只读检查更新：不需要 GUI / 单实例锁，便于脚本与用户手动验证。
+if "--check-update" in sys.argv:
+    crashlog.ensure_utf8_stdio()
+    from core import updater  # noqa: E402
+
+    sys.exit(updater.check_update_cli())
+
 # 单实例互斥要在加载配置/生成皮肤/定位 dufs 之前拿到：第二个实例直接退出，
 # 不触碰任何共享文件。
 from core.single_instance import SingleInstance  # noqa: E402

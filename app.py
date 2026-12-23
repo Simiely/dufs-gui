@@ -8,14 +8,16 @@ ui/widgets.py，自绘弹窗在 ui/dialogs.py；这里只保留窗口生命周�
 from __future__ import annotations
 
 import os
+import queue
 import subprocess
+import threading
 import time
 import tkinter as tk
 import webbrowser
 from pathlib import Path
 from tkinter import filedialog
 
-from core import APP_VERSION, dufsbin, timing, webtweak
+from core import APP_VERSION, dufsbin, timing, updater, webtweak
 from core.config import AppConfig, ServerConfig, load_config, save_config
 from core.events import (ErrorOccurred, Log, StartFinished, StateChanged,
                          Stopped)
@@ -152,6 +154,14 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         self._adv_content = None
         self._adv_widgets: list[tk.Widget] = []
 
+        self._update_busy = False
+        self._update_results: queue.SimpleQueue = queue.SimpleQueue()
+        self._update_cancel = threading.Event()
+        self._update_info: dict | None = None
+        self._update_progress = {"done": 0, "total": 0}
+        self._update_pct_shown = -1
+        self._update_ui_text = ""
+        self._update_after_id = None
         self._build_vars()
         timing.mark("vars_ready")
         self._build_ui()
@@ -921,6 +931,181 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
             return
         self._log(f"日志已导出：{p}")
 
+    # ---------------- 在线更新 ----------------
+    def _set_update_button(self, text: str) -> None:
+        if text == self._update_ui_text:
+            return
+        self._update_ui_text = text
+        try:
+            self.btn_update.configure(text=text)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _set_update_busy(self, busy: bool) -> None:
+        self._update_busy = busy
+        self._update_pct_shown = -1
+        try:
+            self.btn_update.configure(state="disabled" if busy else "normal")
+        except Exception:  # noqa: BLE001
+            pass
+        if not busy:
+            self._set_update_button("检查更新")
+
+    def _check_update(self) -> None:
+        if self._update_busy:
+            return
+        if not updater.running_from_install():
+            dialogs.show_info(
+                self, "在线更新",
+                "源码运行不支持在线更新。\n打包版请到 Releases 下载：\n"
+                + updater.RELEASES_URL)
+            return
+        self._update_cancel.clear()
+        self._set_update_busy(True)
+        self._set_update_button("检查中…")
+        self._log("正在检查更新…")
+        threading.Thread(target=self._update_check_worker,
+                         daemon=True).start()
+
+    def _update_check_worker(self) -> None:
+        try:
+            info = updater.fetch_manifest()
+        except Exception as exc:  # noqa: BLE001
+            self._update_results.put_nowait(("check_failed", None, exc))
+        else:
+            self._update_results.put_nowait(("checked", info, None))
+
+    def _update_download_worker(self, info: dict) -> None:
+        app_dir = updater.install_dir()
+        dest = ""
+        try:
+            workdir = updater.ensure_update_dir(app_dir)
+            dest = os.path.join(workdir, "update.zip")
+            updater.download(info, dest, progress=self._on_update_progress,
+                             cancelled=self._update_cancel.is_set)
+            if self._closing or self._update_cancel.is_set():
+                raise updater.UpdateCancelled("已取消下载")
+            staging = updater.prepare_staging(dest, workdir)
+            if self._closing or self._update_cancel.is_set():
+                raise updater.UpdateCancelled("已取消下载")
+            updater.apply(app_dir, staging, os.getpid(), info["version"])
+        except Exception as exc:  # noqa: BLE001
+            try:
+                if dest and os.path.exists(dest):
+                    os.remove(dest)
+            except OSError:
+                pass
+            self._update_results.put_nowait(("update_failed", None, exc))
+        else:
+            self._update_results.put_nowait(("update_ready", info, None))
+
+    def _on_update_progress(self, done: int, total: int) -> None:
+        """后台线程回调：只写共享变量，Tk 由主线程轮询更新。"""
+        self._update_progress["done"] = done
+        if total:
+            self._update_progress["total"] = total
+
+    def _start_update_download(self, info: dict) -> None:
+        self._update_info = info
+        self._update_progress = {
+            "done": 0, "total": int(info.get("size") or 0)}
+        self._update_pct_shown = -1
+        self._update_cancel.clear()
+        self._set_update_button("下载 0%")
+        self._log(
+            f"开始下载更新 v{info['version']}"
+            f"（{updater.human_size(info['size'])}）…")
+        threading.Thread(target=self._update_download_worker,
+                         args=(info,), daemon=True).start()
+
+    def _poll_update_results(self) -> None:
+        if self._closing:
+            return
+        while True:
+            try:
+                kind, payload, error = self._update_results.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                self._handle_update_result(kind, payload, error)
+            except Exception as exc:  # noqa: BLE001
+                self._report_ui_error("更新流程异常", exc)
+        if not self._update_busy:
+            return
+        total = int(self._update_progress.get("total") or 0)
+        if total > 0:
+            done = int(self._update_progress.get("done") or 0)
+            pct = max(0, min(100, done * 100 // total))
+            if pct != self._update_pct_shown:
+                self._update_pct_shown = pct
+                self._set_update_button(f"下载 {pct}%")
+
+    def _handle_update_result(self, kind: str, payload, error) -> None:
+        if kind == "check_failed":
+            self._set_update_busy(False)
+            msg = str(error) or "未知错误"
+            self._log(f"检查更新失败：{msg}")
+            dialogs.show_error(
+                self, "检查更新失败",
+                f"{msg}\n\n可手动下载：\n{updater.RELEASES_URL}")
+            return
+        if kind == "checked":
+            info = payload
+            if not updater.is_newer(info["version"], APP_VERSION):
+                self._set_update_busy(False)
+                self._log(f"已是最新版本 v{APP_VERSION}")
+                dialogs.show_info(
+                    self, "检查更新", f"已是最新版本 v{APP_VERSION}。")
+                return
+            self._log(f"发现新版本 v{info['version']}")
+            notes = " ".join(str(info.get("notes") or "").split())
+            text = (f"当前 v{APP_VERSION} → 最新 v{info['version']}"
+                    f"（更新包 {updater.human_size(info['size'])}）")
+            if notes:
+                text += "\n\n" + notes[:300]
+            text += ("\n\n下载完成后程序会自动关闭、替换文件并重新启动，"
+                     "当前共享会中断。")
+            if dialogs.ask_yes_no(self, "发现新版本", text,
+                                  ok_text="下载并更新"):
+                self._start_update_download(info)
+            else:
+                self._set_update_busy(False)
+                self._log("已取消更新")
+            return
+        if kind == "update_failed":
+            self._update_progress["total"] = 0
+            self._set_update_busy(False)
+            if isinstance(error, updater.UpdateCancelled):
+                self._log("已取消更新")
+            else:
+                msg = str(error) or "未知错误"
+                self._log(f"更新失败：{msg}")
+                dialogs.show_error(
+                    self, "更新失败",
+                    f"{msg}\n\n可手动下载：\n{updater.RELEASES_URL}")
+            return
+        if kind == "update_ready":
+            self._update_progress["total"] = 0
+            info = payload or self._update_info or {"version": ""}
+            self._set_update_button("更新中…")
+            self._log(
+                f"正在更新到 v{info.get('version', '')}，程序将自动关闭并重启…")
+            self._update_after_id = self.after(600, self._exit_for_update)
+
+    def _exit_for_update(self) -> None:
+        self._update_after_id = None
+        if self._closing:
+            return
+        self._closing = True
+        try:
+            self.service.request_shutdown()
+        finally:
+            try:
+                self._save()
+            except Exception:  # noqa: BLE001
+                pass
+            self.destroy()
+
     # ---------------- 事件泵与关闭 ----------------
     def _cancel_drain(self) -> None:
         if self._drain_after_id is not None:
@@ -939,7 +1124,9 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
 
     def destroy(self) -> None:
         self._cancel_drain()
-        for attr in ("_chrome_after_id", "_log_scroll_after_id"):
+        self._update_cancel.set()
+        for attr in ("_chrome_after_id", "_log_scroll_after_id",
+                     "_update_after_id"):
             after_id = getattr(self, attr, None)
             if after_id is not None:
                 try:
@@ -989,6 +1176,10 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         self._cancel_drain()
         if self._closing:
             return
+        try:
+            self._poll_update_results()
+        except Exception as exc:  # noqa: BLE001
+            self._report_ui_error("更新事件处理失败", exc)
         try:
             events = self.service.drain(400)
             lines = [e.text for e in events if isinstance(e, Log)]
@@ -1048,6 +1239,7 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
                     self, "退出", "服务正在运行或启动中，退出将停止共享，确定吗？"):
                 return
         self._closing = True
+        self._update_cancel.set()
         try:
             self.service.request_shutdown()
             self._save()
