@@ -11,7 +11,7 @@ from typing import Callable, Iterable
 
 from core.netif import NetIf
 
-from .theme import DARK, SPACE, fonts
+from .theme import DARK, SPACE, ellipsize_with, font_object, fonts
 from .widgets import FlatCheckbutton, FlatScrollbar
 
 ROW_HEIGHT = 30
@@ -56,6 +56,8 @@ class BindCheckList(tk.Frame):
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)
 
+        self._mono_font = font_object(self, fonts()["mono"])
+        self._caption_font = font_object(self, fonts()["caption"])
         self.inner = tk.Frame(self.canvas, bg=DARK["panel"])
         self._window = self.canvas.create_window((0, 0), window=self.inner,
                                                  anchor="nw")
@@ -76,7 +78,7 @@ class BindCheckList(tk.Frame):
         self._chosen = self._clean(selected)
         if not self._headless:
             for index, item in enumerate(self.items):
-                self._make_row(index, item)
+                self._rows.append(self._make_row(index, item))
             self._sync_scrollregion()
             self._sync_width(None)
             scrollable = len(self.items) > self._visible_rows
@@ -184,17 +186,44 @@ class BindCheckList(tk.Frame):
                              command=lambda i=index: self._on_check(i))
         cb.pack(side="left", padx=(SPACE["sm"], SPACE["xs"]))
         color = c["fg"] if item.bindable else c["muted"]
-        addr = tk.Label(row, text=item.address or "", bg=c["panel"], fg=color,
+        full_addr = item.address or ""
+        full_name = item.name or ""
+        show_addr, show_name = full_addr, full_name
+        if self._text_budget > 0:
+            addr_w = self._mono_font.measure(full_addr)
+            if full_name:
+                avail_name = self._text_budget - addr_w - SPACE["sm"]
+                if avail_name < self._caption_font.measure(full_name):
+                    if avail_name >= 32:
+                        show_name = ellipsize_with(self._caption_font,
+                                                   full_name, avail_name)
+                    else:
+                        show_addr = ellipsize_with(
+                            self._mono_font, full_addr,
+                            max(24, self._text_budget - 40 - SPACE["sm"]))
+                        avail2 = max(
+                            0, self._text_budget
+                            - self._mono_font.measure(show_addr) - SPACE["sm"])
+                        show_name = ellipsize_with(self._caption_font,
+                                                   full_name, avail2)
+            elif addr_w > self._text_budget:
+                show_addr = ellipsize_with(self._mono_font, full_addr,
+                                           self._text_budget)
+        addr = tk.Label(row, text=show_addr, bg=c["panel"], fg=color,
                         font=f["mono"], bd=0, anchor="w")
         addr.pack(side="left")
-        name = tk.Label(row, text=item.name or "", bg=c["panel"], fg=c["muted"],
+        name = tk.Label(row, text=show_name, bg=c["panel"], fg=c["muted"],
                         font=f["caption"], bd=0, anchor="w")
         name.pack(side="left", padx=(SPACE["sm"], 0))
         for widget in (row, addr, name):
             widget.bind("<Button-1>", lambda _e, i=index: self._click_row(i))
         if not item.bindable or not self._enabled:
             cb.configure(state="disabled")
-        return {"row": row, "cb": cb, "item": item}
+        full_text = full_addr + (f"  {full_name}" if full_name else "")
+        return {"row": row, "cb": cb, "item": item,
+                "addr_label": addr, "name_label": name,
+                "full_text": full_text,
+                "truncated": show_addr != full_addr or show_name != full_name}
 
     def _sync_scrollregion(self, _event=None) -> None:
         try:

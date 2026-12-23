@@ -12,7 +12,7 @@ from core.netif import list_interfaces
 
 from .bindlist import COMPACT_ROW_HEIGHT, BindCheckList
 from .theme import (DARK, SPACE, apply_dark, enable_windows_dark_titlebar,
-                    fonts, frame, label)
+                    font_object, fonts, frame, label, ui_font)
 from .winpos import center_on_parent, work_area_height
 from .widgets import FlatButton
 
@@ -132,7 +132,7 @@ def ask_string(parent: tk.Misc, title: str, prompt: str,
                kind="outline", bg="bg", font_spec=fonts()["caption"]).pack(
         side="right")
     FlatButton(foot, "确定", command=submit, width=5, kind="accent",
-               bg="bg", font_spec=fonts()["caption"]).pack(
+               bg="bg", font_spec=ui_font(9, "bold")).pack(
         side="right", padx=(0, SPACE["sm"]))
     ent.bind("<Return>", submit)
     win.bind("<Return>", submit)
@@ -160,7 +160,7 @@ def ask_yes_no(parent: tk.Misc, title: str, message: str,
         side="right")
     FlatButton(foot, ok_text, command=lambda: _finish(win, True), width=5,
                kind="danger" if destructive else "accent", bg="bg",
-               font_spec=fonts()["caption"]).pack(
+               font_spec=ui_font(9, "bold")).pack(
         side="right", padx=(0, SPACE["sm"]))
     win.bind("<Escape>", lambda _e: _finish(win, False))
     win.bind("<Return>", lambda _e: _finish(win, bool(default_ok)))
@@ -184,7 +184,7 @@ def show_message(parent: tk.Misc, title: str, message: str,
     _message_label(body, message)
     foot = _foot(win)
     FlatButton(foot, "确定", command=lambda: _finish(win, True), width=5,
-               kind="accent", bg="bg", font_spec=fonts()["caption"]).pack(
+               kind="accent", bg="bg", font_spec=ui_font(9, "bold")).pack(
         side="right")
     win.bind("<Escape>", lambda _e: _finish(win, True))
     win.bind("<Return>", lambda _e: _finish(win, True))
@@ -204,8 +204,42 @@ def show_error(parent: tk.Misc, title: str, message: str) -> None:
 
 
 # ---------------- 网卡勾选 ----------------
-def _head_needed_width(hint_text: str, status_text: str) -> int:
-    return (len(hint_text) * 7 + len(status_text) * 7 + 2 * SPACE["lg"])
+class _RowTip:
+    """行文本被省略时悬停显示完整 IP + 网卡名。"""
+
+    def __init__(self, master: tk.Misc):
+        self._master = master
+        self._win = None
+
+    def show(self, text: str, x: int, y: int) -> None:
+        self.hide()
+        try:
+            win = tk.Toplevel(self._master)
+            win.overrideredirect(True)
+            win.configure(bg=DARK["border"])
+            tk.Label(win, text=text, bg=DARK["card"], fg=DARK["fg"],
+                     font=fonts()["caption"], padx=8, pady=4).pack(
+                padx=1, pady=1)
+            win.geometry(f"+{x}+{y}")
+            win.lift()
+            self._win = win
+        except Exception:  # noqa: BLE001
+            self._win = None
+
+    def hide(self) -> None:
+        if self._win is not None:
+            try:
+                self._win.destroy()
+            except Exception:  # noqa: BLE001
+                pass
+            self._win = None
+
+
+def _head_needed_width(hint_text: str, status_text: str,
+                       master: tk.Misc) -> int:
+    font = font_object(master, fonts()["caption"])
+    return (font.measure(hint_text) + font.measure(status_text)
+            + 3 * SPACE["lg"] + SPACE["sm"] + SPACE["xs"])
 
 
 def _bind_rows_visible(count: int, screen_h: int) -> int:
@@ -213,14 +247,18 @@ def _bind_rows_visible(count: int, screen_h: int) -> int:
     return max(1, min(count, BIND_MAX_ROWS, max_rows_fit))
 
 
-def _bind_width_for(items: list, scroll: bool) -> tuple[int, int]:
+def _bind_width_for(items: list, scroll: bool,
+                    master: tk.Misc | None = None) -> tuple[int, int]:
+    addr_font = font_object(master, fonts()["mono"])
+    name_font = font_object(master, fonts()["caption"])
     content_w = 0
     for item in items:
-        content_w = max(content_w,
-                        len(item.address or "") * 8 + 12
-                        + len(item.name or "") * 7)
-    cols = 120 + (14 if scroll else 0)
-    return min(BIND_MAX_W, max(BIND_MIN_W, content_w + cols)), cols
+        w = addr_font.measure(item.address or "")
+        if item.name:
+            w += SPACE["sm"] + name_font.measure(item.name)
+        content_w = max(content_w, w)
+    cols = 132 + (14 if scroll else 0)
+    return min(BIND_MAX_W, max(BIND_MIN_W, content_w + cols + SPACE["sm"])), cols
 
 
 def build_bind_window(parent: tk.Misc, items: list, selected=(),
@@ -231,6 +269,7 @@ def build_bind_window(parent: tk.Misc, items: list, selected=(),
     empty = not items
     win = _new_window(parent, title)
     win._binds_done = False
+    tip = _RowTip(win)
     body = _card(win)
     label(body, "选择要共享的网卡", bg="panel", fg="fg",
           font_spec=fonts()["section"]).pack(anchor="w")
@@ -247,14 +286,14 @@ def build_bind_window(parent: tk.Misc, items: list, selected=(),
     screen_h = work_area_height(win)
     rows_visible = _bind_rows_visible(len(items), screen_h)
     scroll = len(items) > rows_visible
-    width, cols = _bind_width_for(items, scroll)
+    width, cols = _bind_width_for(items, scroll, win)
     if empty:
         rows_visible = 0
         scroll = False
         hint.configure(text=HINT_EMPTY)
     status.configure(text=HINT_EMPTY if empty else f"共 {len(items)} 个地址")
     width = min(BIND_MAX_W, max(
-        width, _head_needed_width(hint.cget("text"), status.cget("text"))))
+        width, _head_needed_width(hint.cget("text"), status.cget("text"), win)))
 
     listing = BindCheckList(body, compact=True, visible_rows=rows_visible,
                             text_budget=width - cols)
@@ -266,11 +305,24 @@ def build_bind_window(parent: tk.Misc, items: list, selected=(),
                    font_spec=fonts()["caption"])
     reason.pack(anchor="w", pady=(SPACE["xs"], 0))
 
+    def bind_tips() -> None:
+        for row in listing._rows:
+            if not row.get("truncated"):
+                continue
+            full = row.get("full_text") or ""
+            for widget in (row["row"], row["addr_label"], row["name_label"]):
+                widget.bind(
+                    "<Enter>",
+                    lambda e, t=full: tip.show(t, e.x_root + 12,
+                                               e.y_root + 14), add="+")
+                widget.bind("<Leave>", lambda _e: tip.hide(), add="+")
+
     def confirm(_event=None):
         chosen = listing.selected()
         if not chosen or win._binds_done:
             return "break"
         win._binds_done = True
+        tip.hide()
         _finish(win, chosen)
         return "break"
 
@@ -278,14 +330,16 @@ def build_bind_window(parent: tk.Misc, items: list, selected=(),
         if win._binds_done:
             return "break"
         win._binds_done = True
+        tip.hide()
         _finish(win, None)
         return "break"
 
     foot = _foot(win)
     FlatButton(foot, "取消", command=cancel, width=5, kind="outline",
-               bg="bg", font_spec=fonts()["caption"]).pack(side="right")
+               bg="bg", font_spec=ui_font(9)).pack(side="right")
     ok_btn = FlatButton(foot, "确定", command=confirm, width=5, kind="accent",
-                        bg="bg", font_spec=fonts()["caption"], state="disabled")
+                        bg="bg", font_spec=ui_font(9, "bold"),
+                        state="disabled")
     ok_btn.pack(side="right", padx=(0, SPACE["sm"]))
 
     def sync_ok(_count=0) -> None:
@@ -299,6 +353,7 @@ def build_bind_window(parent: tk.Misc, items: list, selected=(),
 
     def refresh() -> None:
         nonlocal items, empty, rows_visible, scroll, width, cols, packed
+        tip.hide()
         before = {it.address for it in items if it.address}
         chosen = listing.selected()
         try:
@@ -322,11 +377,12 @@ def build_bind_window(parent: tk.Misc, items: list, selected=(),
             parts.append(f"新增 {len(added)}")
         if gone:
             parts.append(f"移除 {len(gone)}")
-        status.configure(text=" · ".join(parts),
+        status.configure(text=HINT_EMPTY if empty else " · ".join(parts),
                          fg=DARK["ok"] if added else DARK["muted"])
-        width, cols = _bind_width_for(items, scroll)
+        width, cols = _bind_width_for(items, scroll, win)
         width = min(BIND_MAX_W, max(
-            width, _head_needed_width(hint.cget("text"), status.cget("text"))))
+            width, _head_needed_width(hint.cget("text"),
+                                      status.cget("text"), win)))
         if empty:
             if packed:
                 try:
@@ -341,6 +397,7 @@ def build_bind_window(parent: tk.Misc, items: list, selected=(),
                 packed = True
             listing.relayout(items, keep, visible_rows=rows_visible,
                              text_budget=width - cols)
+            bind_tips()
         win.binds_items = list(items)
         win._binds_size = (width, rows_visible * BIND_ROW_H + BIND_CHROME_H)
         win._binds_rows = rows_visible
@@ -353,9 +410,10 @@ def build_bind_window(parent: tk.Misc, items: list, selected=(),
         sync_ok()
 
     FlatButton(foot, "刷新", command=refresh, width=4, kind="outline",
-               bg="bg", font_spec=fonts()["caption"]).pack(side="left")
+               bg="bg", font_spec=ui_font(9)).pack(side="left")
     listing._on_change = sync_ok
     listing.set_items(items, selected)
+    bind_tips()
     sync_ok()
     win.bind("<Escape>", cancel)
     win.protocol("WM_DELETE_WINDOW", cancel)
@@ -368,6 +426,7 @@ def build_bind_window(parent: tk.Misc, items: list, selected=(),
     win.binds_confirm = confirm
     win.binds_cancel = cancel
     win.binds_esc = cancel
+    win.binds_tip = tip
     win._binds_size = (width, rows_visible * BIND_ROW_H + BIND_CHROME_H)
     win._binds_rows = rows_visible
     win._binds_scroll = scroll

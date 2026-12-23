@@ -53,6 +53,41 @@ def ui_font(size: int = 10, weight: str = "normal") -> tuple:
     return (_FAMILY, size, weight)
 
 
+def font_object(master: tk.Misc, font_spec):
+    """创建可复用的 Tk 字体对象（用于按真实像素测量文本）。"""
+    import tkinter.font as tkfont
+
+    return tkfont.Font(root=master, font=font_spec)
+
+
+def text_width(text: str, font_spec, master: tk.Misc | None = None) -> int:
+    return font_object(master, font_spec).measure(text or "")
+
+
+def ellipsize_with(font, text: str, max_width: int) -> str:
+    """按字体真实像素宽度做中间省略，保证不超出 max_width。"""
+    s = text or ""
+    if max_width <= 0:
+        return "…"
+    if font.measure(s) <= max_width:
+        return s
+    best = "…"
+    lo, hi = 0, len(s)
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        cand = s[:mid].rstrip() + "…"
+        if font.measure(cand) <= max_width:
+            best, lo = cand, mid + 1
+        else:
+            hi = mid - 1
+    return best
+
+
+def ellipsize(text: str, font_spec, max_width: int,
+              master: tk.Misc | None = None) -> str:
+    return ellipsize_with(font_object(master, font_spec), text, max_width)
+
+
 def enable_windows_dark_titlebar(hwnd: int) -> None:
     """Windows 10/11：让标题栏跟随深色（失败静默忽略）。"""
     try:
@@ -149,8 +184,8 @@ def option_menu(parent: tk.Misc, var: tk.StringVar, values,
     menu.configure(
         tearoff=0, bg=DARK["field"], fg=DARK["fg"],
         activebackground=DARK["accent"], activeforeground=DARK["accent_fg"],
-        disabledforeground=DARK["muted"], bd=1, relief="flat",
-        font=fonts()["body"],
+        disabledforeground=DARK["muted"], selectcolor=DARK["fg"],
+        bd=1, relief="flat", font=fonts()["body"],
     )
     if state != "normal":
         om.configure(state=state)
