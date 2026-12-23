@@ -141,7 +141,7 @@ def main() -> int:
         check("界面可构建", gui.v_status.get() == "未启动", gui.v_status.get())
         check("主界面控件已映射",
               gui.winfo_ismapped() and gui.log_text.winfo_ismapped()
-              and gui.lb_urls.winfo_ismapped(),
+              and gui.addr_list.winfo_ismapped(),
               f"root={gui.winfo_width()}x{gui.winfo_height()}")
         check("空闲态按钮状态",
               str(gui.btn_start.cget("state")) == "normal"
@@ -176,8 +176,7 @@ def main() -> int:
                 print("   HTTP 取文件失败：", e)
             check("HTTP 能取到共享文件", ok, f"127.0.0.1:{port}")
 
-            gui.lb_urls.selection_set(0)
-            gui._copy_url()
+            gui._copy_one_url(gui._url_rows[0][0])
             pump(gui, 0.2)
             try:
                 clip = gui.clipboard_get()

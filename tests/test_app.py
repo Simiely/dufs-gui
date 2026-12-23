@@ -1,4 +1,4 @@
-"""主界面 app.py 的离屏自动化测试：用隐藏 Tk + 假 Service 验证界面逻辑。"""
+"""主界面 app.py 的离屏自动化测试：隐藏 Tk + 假 Service 验证界面逻辑。"""
 
 from __future__ import annotations
 
@@ -118,11 +118,14 @@ class AppTestBase(unittest.TestCase):
         self._stack.close()
         self.tmp.cleanup()
 
-    def make_gui(self, saved: dict | None = None, notice: str = ""):
+    def make_gui(self, saved: dict | None = None, notice: str = "",
+                 profiles: dict | None = None, current: str = ""):
         fake = FakeService()
         self.fake = fake
-        if saved is not None:
-            self.loaded = AppConfig(current_config=dict(saved), notice=notice)
+        if saved is not None or profiles is not None:
+            self.loaded = AppConfig(
+                profiles=dict(profiles or {}), current=current,
+                current_config=dict(saved or {}), notice=notice)
         self._stack.enter_context(mock.patch.object(
             self.appmod, "Service", return_value=fake))
         gui = self.appmod.PlainGui()
@@ -142,17 +145,25 @@ class AppTestBase(unittest.TestCase):
 
 
 @unittest.skipUnless(TK_AVAILABLE, "当前环境无法创建隐藏 Tk")
-class FormAndRenderTest(AppTestBase):
-    def test_classic_tab_switch(self):
+class LayoutAndRenderTest(AppTestBase):
+    def test_layout_structure_matches_old_two_column_design(self):
         gui = self.make_gui()
-        self.assertEqual(str(gui._btn_tab_basic.cget("relief")), "sunken")
-        self.assertEqual(str(gui._btn_tab_adv.cget("relief")), "raised")
-        gui._show_tab("adv")
-        self.assertEqual(str(gui._btn_tab_basic.cget("relief")), "raised")
-        self.assertEqual(str(gui._btn_tab_adv.cget("relief")), "sunken")
-        gui._show_tab("basic")
-        self.assertEqual(str(gui._btn_tab_basic.cget("relief")), "sunken")
-        self.assertEqual(str(gui._btn_tab_adv.cget("relief")), "raised")
+        self.assertEqual(tuple(gui.minsize()), (960, 720))
+        self.assertTrue(gui.geometry().startswith("960x720"))
+        # 两栏 5:6 等宽比例；左列地址卡、右列日志卡吃掉剩余高度
+        body = gui.body
+        self.assertEqual(int(body.grid_columnconfigure(0)["weight"]), 5)
+        self.assertEqual(int(body.grid_columnconfigure(1)["weight"]), 6)
+        self.assertEqual(body.grid_columnconfigure(0)["uniform"], "col")
+        self.assertEqual(body.grid_columnconfigure(1)["uniform"], "col")
+        self.assertEqual(int(gui.left_col.grid_rowconfigure(1)["weight"]), 1)
+        self.assertEqual(int(gui.right_col.grid_rowconfigure(1)["weight"]), 1)
+        for name in ("ent_path", "btn_browse", "btn_open_dir", "addr_list",
+                     "aux_canvas", "btn_binds", "ent_port", "btn_port",
+                     "cmb_profile", "btn_adv", "dot", "lbl_status",
+                     "status_rows_host", "detail_holder", "detail_text",
+                     "btn_detail_toggle", "log_text", "log_vsb", "log_hsb"):
+            self.assertTrue(hasattr(gui, name), f"缺少控件 {name}")
 
     def test_restore_maps_saved_config_and_preview(self):
         gui = self.make_gui(saved={
@@ -167,7 +178,7 @@ class FormAndRenderTest(AppTestBase):
         self.assertEqual(gui._url_rows[0][0],
                          "http://127.0.0.1:5123/files/")
         self.assertEqual(gui._url_rows[0][2], "预览")
-        self.assertIn("[预览]", gui.lb_urls.get(0))
+        self.assertEqual(gui.addr_list.rows(), gui._url_rows)
         self.assertEqual(gui.v_status.get(), "未启动")
         self.assertEqual(gui.v_dufs.get(), "C:/fake/dufs.exe")
         self.assertIn("dufs 就绪：C:/fake/dufs.exe（v0.47.0）",
@@ -190,21 +201,22 @@ class FormAndRenderTest(AppTestBase):
             "share_path": self.share, "port": 5123, "binds": ["127.0.0.1"]})
         gui.v_port.set("6000")
         gui.update_idletasks()
-        self.assertIn("http://127.0.0.1:6000/", gui.lb_urls.get(0))
+        self.assertIn("http://127.0.0.1:6000/", gui.addr_list.rows()[0][0])
         gui.v_prefix.set("share")
         gui.update_idletasks()
-        self.assertIn("http://127.0.0.1:6000/share/", gui.lb_urls.get(0))
+        self.assertIn("http://127.0.0.1:6000/share/",
+                      gui.addr_list.rows()[0][0])
         gui.v_port.set("bad")
         gui.update_idletasks()
         self.assertEqual(gui._url_rows, [])
-        self.assertIn("端口必须是 1-65535 的整数", gui.lbl_url_hint.cget("text"))
+        self.assertIn("端口必须是 1-65535 的整数", gui.addr_list._empty_text)
         gui.v_port.set("")
         gui.update_idletasks()
-        self.assertIn("端口不能为空", gui.lbl_url_hint.cget("text"))
+        self.assertIn("端口不能为空", gui.addr_list._empty_text)
         gui.v_path.set("")
         gui.v_port.set("5000")
         gui.update_idletasks()
-        self.assertIn("尚未选择共享地址", gui.lbl_url_hint.cget("text"))
+        self.assertIn("尚未选择共享地址", gui.addr_list._empty_text)
 
     def test_port_from_form_validation_and_fallback(self):
         gui = self.make_gui(saved={
@@ -251,9 +263,10 @@ class FormAndRenderTest(AppTestBase):
             running=True, busy=True, states=(view,),
             running_urls=(view.url,))
         gui._render()
-        row = gui.lb_urls.get(0)
-        self.assertIn("[运行中]", row)
-        self.assertNotIn("InstanceStatus", row)
+        self.assertEqual(gui._url_rows,
+                         [(view.url, "仅本机", "运行中")])
+        self.assertEqual(gui.addr_list.rows(), gui._url_rows)
+        self.assertNotIn("InstanceStatus", str(gui._url_rows))
         self.assertEqual(str(gui.btn_stop.cget("state")), "normal")
         self.assertEqual(str(gui.btn_start.cget("state")), "disabled")
         for w in gui.config_widgets:
@@ -267,9 +280,31 @@ class FormAndRenderTest(AppTestBase):
         gui._render()
         self.assertEqual(
             gui.detail_text.get("1.0", "end").strip(), "仅本机：端口占用")
+        self.assertNotEqual(gui.detail_holder.winfo_manager(), "")
         self.fake.snap = make_snap()
         gui._render()
         self.assertEqual(gui.detail_text.get("1.0", "end").strip(), "")
+        self.assertEqual(gui.detail_holder.winfo_manager(), "")
+
+    def test_detail_toggle_and_scrollbar_auto_height(self):
+        gui = self.make_gui()
+        text = "\n".join(f"地址{i}：端口占用" for i in range(12))
+        view = InstanceView(
+            bind="127.0.0.1", label="仅本机", url="http://127.0.0.1:5123/",
+            port=5123, status=InstanceStatus.FAILED, status_text="失败",
+            detail="端口占用", degraded=False)
+        self.fake.snap = make_snap(
+            status=ServiceStatus.FAILED, status_text="启动失败", level=Level.ERR,
+            states=(view,), failures_text=text)
+        gui._render()
+        self.assertEqual(int(gui.detail_text.cget("height")), 6)
+        self.assertNotEqual(gui.detail_vsb.winfo_manager(), "")
+        self.assertEqual(gui.btn_detail_toggle.cget("text"), "收起")
+        gui._toggle_detail()
+        self.assertEqual(gui.detail_body.winfo_manager(), "")
+        self.assertEqual(gui.btn_detail_toggle.cget("text"), "展开")
+        gui._toggle_detail()
+        self.assertNotEqual(gui.detail_body.winfo_manager(), "")
 
     def test_fatal_state_disables_controls_and_shows_message(self):
         gui = self.make_gui()
@@ -325,15 +360,16 @@ class FormAndRenderTest(AppTestBase):
 
     def test_error_and_confirm_hooks(self):
         gui = self.make_gui()
-        with mock.patch.object(self.appmod.messagebox, "askyesno",
+        with mock.patch.object(self.appmod.dialogs, "ask_yes_no",
                                return_value=True) as ask, \
-                mock.patch.object(self.appmod.messagebox, "showerror") as err:
+                mock.patch.object(self.appmod.dialogs, "show_error") as err:
             hooks = gui._hooks()
             self.assertIsInstance(hooks, Hooks)
             self.assertTrue(hooks.confirm("t", "m", "ok", False))
-            ask.assert_called_once()
+            ask.assert_called_once_with(gui, "t", "m", ok_text="ok",
+                                        destructive=False)
             hooks.error("标题", "内容")
-            err.assert_called_once_with("标题", "内容", parent=gui)
+            err.assert_called_once_with(gui, "标题", "内容")
 
 
 @unittest.skipUnless(TK_AVAILABLE, "当前环境无法创建隐藏 Tk")
@@ -380,7 +416,6 @@ class ActionsTest(AppTestBase):
         self.assertEqual(self.fake.stop_calls, 1)
         self.assertEqual(gui.v_status.get(), "停止中…")
         self.assertEqual(str(gui.btn_stop.cget("state")), "disabled")
-        # 工作线程确认停止中后，界面保持停止中；完成后恢复空闲
         self.fake.events = [StateChanged("stopping")]
         self.fake.snap = make_snap(
             status=ServiceStatus.STOPPING, status_text="停止中…",
@@ -417,10 +452,10 @@ class ActionsTest(AppTestBase):
         self.assertFalse(gui._pending_start)
         self.assertIn("第一行", self.log_text(gui))
         self.assertEqual(len(self.save_calls), 1)
-        with mock.patch.object(self.appmod.messagebox, "showerror") as err:
+        with mock.patch.object(self.appmod.dialogs, "show_error") as err:
             self.fake.events = [ErrorOccurred("缺少 dufs", "详情")]
             gui._drain_queues()
-            err.assert_called_once_with("缺少 dufs", "详情", parent=gui)
+            err.assert_called_once_with(gui, "缺少 dufs", "详情")
 
     def test_drain_queues_stops_when_closing(self):
         gui = self.make_gui()
@@ -433,7 +468,9 @@ class ActionsTest(AppTestBase):
         gui = self.make_gui(saved={
             "share_path": self.share, "port": 5123, "binds": ["127.0.0.1"]})
         url = "http://127.0.0.1:5123/"
-        gui._copy_url()             # 未选中时静默返回
+        gui._copy_one_url(url)
+        self.assertEqual(gui.clipboard_get(), url)
+        self.assertIn(f"已复制：{url}", self.log_text(gui))
         view = InstanceView(
             bind="127.0.0.1", label="仅本机", url=url, port=5123,
             status=InstanceStatus.RUNNING, status_text="运行中",
@@ -442,19 +479,15 @@ class ActionsTest(AppTestBase):
             status=ServiceStatus.RUNNING, status_text="运行中", running=True,
             busy=True, states=(view,), running_urls=(url,))
         gui._render()
-        gui.lb_urls.selection_set(0)
-        gui._copy_url()
-        self.assertEqual(gui.clipboard_get(), url)
-        self.assertIn(f"已复制：{url}", self.log_text(gui))
         with mock.patch.object(self.appmod.webbrowser, "open") as opened:
-            gui._open_url()
+            gui._open_url(url)
             opened.assert_called_once_with(url)
         self.fake.snap = make_snap()
         gui._render()
-        gui.lb_urls.selection_set(0)
-        with mock.patch.object(self.appmod.messagebox, "showinfo") as info:
-            gui._open_url()
-            info.assert_called_once()
+        with mock.patch.object(self.appmod.dialogs, "show_info") as info:
+            gui._open_url(url)
+            info.assert_called_once_with(gui, "服务未运行",
+                                         "请先开启共享，再打开网页。")
         self.assertIn("服务未运行，请先开启共享", self.log_text(gui))
 
     def test_browse_and_pick_buttons_update_vars(self):
@@ -464,7 +497,9 @@ class ActionsTest(AppTestBase):
             gui._browse_dir()
         self.assertEqual(gui.v_path.get(), self.share)
         with mock.patch.object(self.appmod.filedialog, "askopenfilename",
-                               return_value="D:/picked.ico"):
+                               return_value="D:/picked.ico"), \
+                mock.patch.object(self.appmod.webtweak, "favicon_bytes",
+                                  return_value=(b"ico", "")):
             gui._pick_favicon()
             gui._pick_cert()
             gui._pick_key()
@@ -485,7 +520,7 @@ class ActionsTest(AppTestBase):
                                return_value="D:/bad"), \
                 mock.patch.object(self.appmod.dufsbin, "validate_assets_dir",
                                   return_value=(False, "缺少 index.html")), \
-                mock.patch.object(self.appmod.messagebox, "showerror") as err:
+                mock.patch.object(self.appmod.dialogs, "show_error") as err:
             gui._pick_assets()
             err.assert_called_once()
         self.assertEqual(gui.v_assets_dir.get(), "D:/skin")
@@ -505,22 +540,22 @@ class ActionsTest(AppTestBase):
         gui = self.make_gui(saved={
             "share_path": self.share, "port": 5123, "binds": ["127.0.0.1"]})
         gui.v_port.set("bad")
-        with mock.patch.object(self.appmod.messagebox, "showwarning") as warn:
+        with mock.patch.object(self.appmod.dialogs, "show_warning") as warn:
             gui._check_port()
             warn.assert_called_once()
         gui.v_port.set("5123")
         gui._set_bind_selection([])
-        with mock.patch.object(self.appmod.messagebox, "showwarning") as warn:
+        with mock.patch.object(self.appmod.dialogs, "show_warning") as warn:
             gui._check_port()
-            self.assertIn("请先勾选", warn.call_args[0][1])
+            self.assertIn("请先勾选", warn.call_args[0][2])
         gui._set_bind_selection(["127.0.0.1"])
         with mock.patch.object(self.appmod, "port_in_use", return_value=False), \
-                mock.patch.object(self.appmod.messagebox, "showinfo") as info:
+                mock.patch.object(self.appmod.dialogs, "show_info") as info:
             gui._check_port()
             info.assert_called_once()
         with mock.patch.object(self.appmod, "port_in_use", return_value=True), \
                 mock.patch.object(self.appmod, "find_free_port", return_value=5999), \
-                mock.patch.object(self.appmod.messagebox, "askyesno",
+                mock.patch.object(self.appmod.dialogs, "ask_yes_no",
                                   return_value=True):
             gui._check_port()
         self.assertEqual(gui.v_port.get(), "5999")
@@ -535,11 +570,11 @@ class ActionsTest(AppTestBase):
 
     def test_open_share_dir_actions(self):
         gui = self.make_gui()
-        with mock.patch.object(self.appmod.messagebox, "showinfo") as info:
+        with mock.patch.object(self.appmod.dialogs, "show_info") as info:
             gui._open_share_dir()
             info.assert_called_once()
         gui.v_path.set(str(Path(self.share) / "missing"))
-        with mock.patch.object(self.appmod.messagebox, "showwarning") as warn:
+        with mock.patch.object(self.appmod.dialogs, "show_warning") as warn:
             gui._open_share_dir()
             warn.assert_called_once()
             self.assertIn("共享目录不存在", self.log_text(gui))
@@ -553,7 +588,7 @@ class ActionsTest(AppTestBase):
         gui.v_path.set(self.share)
         with mock.patch.object(self.appmod.subprocess, "Popen",
                                side_effect=OSError("无法打开")), \
-                mock.patch.object(self.appmod.messagebox, "showerror") as err:
+                mock.patch.object(self.appmod.dialogs, "show_error") as err:
             gui.v_path.set(str(f))
             gui._open_share_dir()
             err.assert_called_once()
@@ -568,6 +603,123 @@ class ActionsTest(AppTestBase):
             self.appmod, "save_config", side_effect=OSError("磁盘满")))
         gui._save()
         self.assertIn("配置保存失败：磁盘满", self.log_text(gui))
+
+
+@unittest.skipUnless(TK_AVAILABLE, "当前环境无法创建隐藏 Tk")
+class ProfileAndAdvancedTest(AppTestBase):
+    def test_profiles_save_switch_delete(self):
+        gui = self.make_gui(
+            saved={"share_path": self.share, "port": 5123,
+                   "binds": ["127.0.0.1"]},
+            profiles={"工作": {"share_path": self.share, "port": 6001,
+                              "binds": ["127.0.0.1"]}},
+            current="工作")
+        self.assertEqual(gui.v_profile.get(), "工作")
+        with mock.patch.object(self.appmod.dialogs, "ask_string",
+                               return_value="家里"):
+            gui._save_profile()
+        self.assertIn("家里", gui.app_cfg.profiles)
+        self.assertEqual(gui.v_profile.get(), "家里")
+        self.assertIn("已保存方案：家里", self.log_text(gui))
+        self.assertEqual(self.save_calls[-1].profiles["家里"]["port"], 5123)
+
+        gui.v_profile.set("工作")
+        gui._switch_profile()
+        self.assertEqual(gui.v_port.get(), "6001")
+        self.assertIn("已切换到方案：工作", self.log_text(gui))
+
+        with mock.patch.object(self.appmod.dialogs, "ask_yes_no",
+                               return_value=False) as ask:
+            gui.v_profile.set("工作")
+            gui._delete_profile()
+            ask.assert_called_once()
+        self.assertIn("工作", gui.app_cfg.profiles)
+        with mock.patch.object(self.appmod.dialogs, "ask_yes_no",
+                               return_value=True):
+            gui.v_profile.set("工作")
+            gui._delete_profile()
+        self.assertNotIn("工作", gui.app_cfg.profiles)
+        self.assertEqual(gui.v_profile.get(), "")
+
+    def test_advanced_dialog_sections_and_web_meta(self):
+        gui = self.make_gui(saved={
+            "share_path": self.share, "port": 5123, "binds": ["127.0.0.1"]})
+        gui._open_advanced()
+        win = gui.adv_win
+        self.assertIsNotNone(win)
+        self.assertTrue(win.winfo_exists())
+        self.assertEqual(win.title(), "高级设置")
+        gui._open_advanced()
+        self.assertIs(gui.adv_win, win, "已打开时只置顶，不重复建窗口")
+        texts: list[str] = []
+
+        def walk(w):
+            for child in w.winfo_children():
+                try:
+                    if child.winfo_class() == "Label":
+                        texts.append(str(child.cget("text")))
+                except tk.TclError:
+                    pass
+                walk(child)
+        walk(win)
+        joined = "\n".join(texts)
+        for section in ("网页外观（浏览器标签页）", "路径前缀", "网页端能力",
+                        "文件与渲染", "运行日志", "HTTPS",
+                        "访问口令（可选）", "网页皮肤", "dufs 程序"):
+            self.assertIn(section, joined)
+        self.assertIn("下次开启共享", gui.lbl_adv_hint.cget("text"))
+        gui.v_web_title.set("我的共享")
+        gui._apply_web_meta()
+        self.assertIn("网页标题已保存：我的共享", self.log_text(gui))
+        self.assertIn("下次开启共享生效", gui.lbl_web_hint.cget("text"))
+        gui.v_web_title.set("x" * 60)
+        with mock.patch.object(self.appmod.dialogs, "show_warning") as warn:
+            gui._apply_web_meta()
+            warn.assert_called_once()
+        with mock.patch.object(self.appmod.filedialog, "askopenfilename",
+                               return_value="D:/fav.ico"), \
+                mock.patch.object(self.appmod.webtweak, "favicon_bytes",
+                                  return_value=(b"ico", "")):
+            gui._pick_favicon()
+        self.assertEqual(gui.v_favicon_path.get(), "D:/fav.ico")
+        gui._reset_favicon()
+        self.assertEqual(gui.v_favicon_path.get(), "")
+        self.assertIn("已恢复为 dufs 官方图标", self.log_text(gui))
+        win.tk.call(win.protocol("WM_DELETE_WINDOW"))
+        self.assertIsNone(gui.adv_win)
+
+    def test_bind_selection_model_and_wildcard_exclusivity(self):
+        gui = self.make_gui(saved={
+            "share_path": self.share, "port": 5123, "binds": ["127.0.0.1"]})
+        gui._set_bind_selection(["127.0.0.1"])
+        self.assertEqual(gui.selected_binds(), ["127.0.0.1"])
+        gui._set_bind_selection([])
+        self.assertEqual(gui.selected_binds(), [])
+        gui.bindlist.select_defaults()
+        self.assertEqual(gui.selected_binds(), ["10.0.0.5"])
+        items = fake_interfaces() + [
+            NetIf("所有网卡", "0.0.0.0", 4, "wildcard", True, False)]
+        gui._fill_binds(items, ["127.0.0.1", "0.0.0.0"])
+        self.assertEqual(gui.selected_binds(), ["0.0.0.0"])
+        gui._set_bind_selection(["127.0.0.1"])
+        self.assertEqual(gui.selected_binds(), ["127.0.0.1"])
+        gui.bindlist.set_selection(["0.0.0.0", "10.0.0.5"])
+        self.assertEqual(gui.selected_binds(), ["0.0.0.0"])
+
+    def test_open_binds_dialog_result_and_busy_guard(self):
+        gui = self.make_gui(saved={
+            "share_path": self.share, "port": 5123, "binds": ["127.0.0.1"]})
+        with mock.patch.object(
+                self.appmod.dialogs, "select_binds",
+                return_value=(["10.0.0.5"], fake_interfaces())) as sel:
+            gui._open_binds()
+            sel.assert_called_once()
+        self.assertEqual(gui.selected_binds(), ["10.0.0.5"])
+        self.assertIn("共享网卡已更新：10.0.0.5", self.log_text(gui))
+        self.fake.snap = make_snap(busy=True)
+        with mock.patch.object(self.appmod.dialogs, "select_binds") as sel:
+            gui._open_binds()
+            sel.assert_not_called()
 
 
 @unittest.skipUnless(TK_AVAILABLE, "当前环境无法创建隐藏 Tk")
@@ -591,7 +743,7 @@ class LogAndCloseTest(AppTestBase):
         with mock.patch.object(self.appmod.filedialog, "asksaveasfilename",
                                return_value=str(out)), \
                 mock.patch.object(Path, "write_text", side_effect=OSError("拒绝")), \
-                mock.patch.object(self.appmod.messagebox, "showerror") as err:
+                mock.patch.object(self.appmod.dialogs, "show_error") as err:
             gui._export_log()
             err.assert_called_once()
             self.assertIn("日志导出失败：拒绝", self.log_text(gui))
@@ -625,14 +777,14 @@ class LogAndCloseTest(AppTestBase):
             status=ServiceStatus.RUNNING, status_text="运行中", running=True,
             busy=True)
         gui._render()
-        with mock.patch.object(self.appmod.messagebox, "askyesno",
+        with mock.patch.object(self.appmod.dialogs, "ask_yes_no",
                                return_value=False) as ask:
             gui.on_close()
             ask.assert_called_once()
         self.assertFalse(gui._closing)
         self.assertEqual(self.fake.shutdown_calls, 0)
         self.assertTrue(gui.winfo_exists())
-        with mock.patch.object(self.appmod.messagebox, "askyesno",
+        with mock.patch.object(self.appmod.dialogs, "ask_yes_no",
                                return_value=True):
             gui.on_close()
         self.assertEqual(self.fake.shutdown_calls, 1)
@@ -640,7 +792,7 @@ class LogAndCloseTest(AppTestBase):
     def test_close_pending_start_asks(self):
         gui = self.make_gui()
         gui._pending_start = True
-        with mock.patch.object(self.appmod.messagebox, "askyesno",
+        with mock.patch.object(self.appmod.dialogs, "ask_yes_no",
                                return_value=False) as ask:
             gui.on_close()
             ask.assert_called_once()
@@ -653,7 +805,7 @@ class LogAndCloseTest(AppTestBase):
             exc, val, tb = sys.exc_info()
         with mock.patch("core.crashlog.write_report",
                         return_value="C:/crash.log") as report, \
-                mock.patch.object(self.appmod.messagebox, "showerror") as err:
+                mock.patch.object(self.appmod.dialogs, "show_error") as err:
             gui.report_callback_exception(exc, val, tb)
             report.assert_called_once()
             err.assert_called_once()
@@ -671,7 +823,7 @@ class LogAndCloseTest(AppTestBase):
         self.assertFalse(gui._log_scroll_pending)
         gui._scroll_log_soon()
         self.assertTrue(gui._log_scroll_pending)
-        gui._scroll_log_soon()      # 已排队时不重复排
+        gui._scroll_log_soon()
         self.assertTrue(gui._log_scroll_pending)
         gui._scroll_log_end()
         self.assertFalse(gui._log_scroll_pending)

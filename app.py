@@ -1,7 +1,8 @@
-"""Dufs GUI 主界面（最原始的经典 tkinter 控件，仅作功能外壳）。
+"""Dufs GUI 主界面控制器：固定深色、旧版两栏卡片布局（平面经典 tk）。
 
-界面只负责收集表单、展示 Service 快照与日志、转发按钮动作；
-启停编排、健康检查、事件队列都在 core/service.py。
+界面骨架在 ui/layout.py，高级设置弹窗在 ui/advanced.py，深色基础控件在
+ui/widgets.py，自绘弹窗在 ui/dialogs.py；这里只保留窗口生命周期、表单状态、
+按钮动作、日志与事件泵。启停编排、健康检查、事件队列都在 core/service.py。
 """
 
 from __future__ import annotations
@@ -12,20 +13,43 @@ import time
 import tkinter as tk
 import webbrowser
 from pathlib import Path
-from tkinter import filedialog, messagebox
+from tkinter import filedialog
 
-from core import APP_VERSION, dufsbin, timing
-from core.config import RENDER_MODES, AppConfig, ServerConfig, load_config, save_config
+from core import APP_VERSION, dufsbin, timing, webtweak
+from core.config import AppConfig, ServerConfig, load_config, save_config
 from core.dufsbin import app_data_dir
 from core.events import (ErrorOccurred, Log, StartFinished, StateChanged,
                          Stopped)
-from core.netif import apply_saved, default_binds, list_interfaces
+from core.instances import InstanceStatus
+from core.netif import apply_saved, list_interfaces, sort_loopback_last
 from core.netutil import clear_local_ips_cache, find_free_port, port_in_use
-from core.service import (SERVICE_STATUS_TEXT, Hooks, Service, ServiceStatus)
+from core.service import (SERVICE_STATUS_TEXT, Hooks, Level, Service,
+                          ServiceStatus)
+from ui import dialogs
+from ui.advanced import AdvancedDialogMixin
+from ui.layout import MainLayoutMixin
+from ui.theme import (DARK, apply_dark, enable_windows_dark_titlebar, fonts)
 
 #: 日志区保留的最大行数；超出后按 TRIM_CHUNK 批量裁剪，避免每行都删一次
 MAX_LOG_LINES = 2000
 TRIM_CHUNK = 400
+
+#: 「服务状态」最多列几行异常：地址一多会把运行日志挤没
+MAX_STATUS_ROWS = 6
+
+#: 失败详情文本框的高度范围（行）
+DETAIL_MIN_LINES = 3
+DETAIL_MAX_LINES = 6
+
+#: 状态 → 颜色：状态行与底部 IP 摘要共用
+STATUS_COLORS = {
+    "运行中": DARK["ok"],
+    "启动中": DARK["warn"],
+    "无响应": DARK["warn"],
+    "失败": DARK["danger"],
+    "已退出": DARK["danger"],
+}
+AUX_STATUS_COLORS = {**STATUS_COLORS, "运行中": DARK["fg"]}
 
 
 def normalize_share_path(raw: str) -> Path:
@@ -53,7 +77,32 @@ def share_dir_action(raw: str) -> tuple[str, Path | None, str]:
     return "dir", path, ""
 
 
-class PlainGui(tk.Tk):
+def _fit_canvas_text(canvas, item: int, text: str,
+                     max_width: int) -> tuple[str, bool]:
+    """单行文本超宽时末尾省略；返回 (显示文本, 是否截断)。"""
+    try:
+        canvas.itemconfigure(item, text=text)
+        x0, _, x1, _ = canvas.bbox(item)
+    except Exception:  # noqa: BLE001
+        return text, False
+    if x1 - x0 <= max_width:
+        return text, False
+    best = "…"
+    lo, hi = 0, len(text)
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        cand = text[:mid].rstrip() + "…"
+        canvas.itemconfigure(item, text=cand)
+        x0, _, x1, _ = canvas.bbox(item)
+        if x1 - x0 <= max_width:
+            best, lo = cand, mid + 1
+        else:
+            hi = mid - 1
+    canvas.itemconfigure(item, text=best)
+    return best, True
+
+
+class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
     def __init__(self) -> None:
         timing.mark("app_init")
         super().__init__()
@@ -61,12 +110,14 @@ class PlainGui(tk.Tk):
         self.app_cfg: AppConfig = load_config()
         timing.mark("config_loaded")
         self.title("Dufs GUI")
-        self.geometry("1000x720")
-        self.minsize(840, 600)
+        self.minsize(960, 720)
+        self.geometry("960x720")
         try:
-            self.iconbitmap(default=str(dufsbin.resource_dir() / "assets" / "app.ico"))
+            self.iconbitmap(default=str(
+                dufsbin.resource_dir() / "assets" / "app.ico"))
         except Exception:  # noqa: BLE001 - 图标缺失不应阻断启动
             pass
+        apply_dark(self)
 
         self.service = Service()
         timing.mark("runtime_located")
@@ -79,8 +130,16 @@ class PlainGui(tk.Tk):
         self._runtime_shown: tuple[str, str] | None = None
         self._log_lines = 0
         self._log_scroll_pending = False
+        self._log_scroll_after_id = None
         self._preview_suspended = False
+        self._path_compact: bool | None = None
+        self._aux_tip = None
+        self._aux_full = ""
+        self._aux_truncated = False
         self.config_widgets: list[tk.Widget] = []
+        self.adv_win = None
+        self._adv_canvas = None
+        self._adv_widgets: list[tk.Widget] = []
 
         self._build_vars()
         timing.mark("vars_ready")
@@ -90,12 +149,22 @@ class PlainGui(tk.Tk):
         timing.mark("restore_start")
         self._restore()
         timing.mark("state_restored")
+        self._chrome_after_id = self.after(250, self._apply_window_chrome)
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self._schedule_drain()
         timing.mark("ui_ready")
 
+    def _apply_window_chrome(self) -> None:
+        self._chrome_after_id = None
+        try:
+            if self.winfo_exists():
+                enable_windows_dark_titlebar(self.winfo_id())
+        except Exception:  # noqa: BLE001
+            pass
+
     # ---------------- 变量与配置映射 ----------------
     def _build_vars(self) -> None:
+        self._preview_suspended = False
         self.v_path = tk.StringVar(value="")
         self.v_port = tk.StringVar(value="5000")
         self._port_fallback = ServerConfig().port
@@ -119,8 +188,12 @@ class PlainGui(tk.Tk):
         self.v_auth_user = tk.StringVar(value="")
         self.v_auth_pass = tk.StringVar(value="")
         self.v_dufs = tk.StringVar(value="")
+        self.v_profile = tk.StringVar(value="")
         self.v_status = tk.StringVar(value="未启动")
-        for v in (self.v_path, self.v_port, self.v_prefix):
+        for v in (self.v_path, self.v_port, self.v_prefix, self.v_hidden,
+                  self.v_render, self.v_logpath, self.v_cert, self.v_key,
+                  self.v_profile, self.v_custom_ui, self.v_assets_dir,
+                  self.v_auth_user, self.v_auth_pass):
             v.trace_add("write", lambda *_: self._refresh_preview())
 
     def port_from_form(self) -> tuple[int | None, str]:
@@ -137,19 +210,14 @@ class PlainGui(tk.Tk):
         return port, ""
 
     def selected_binds(self) -> list[str]:
-        try:
-            picked = self.lb_binds.curselection()
-        except tk.TclError:
-            return []
-        out = []
-        for i in picked:
-            item = self._bind_items[i]
-            if item.bindable and item.address:
-                out.append(item.address)
-        return out
+        bindlist = getattr(self, "bindlist", None)
+        if bindlist is not None:
+            return bindlist.selected()
+        return []
 
     def _current_labels(self) -> dict[str, str]:
-        return {item.address: item.display_name for item in self._bind_items if item.address}
+        return {item.address: item.display_name for item in self._bind_items
+                if item.address}
 
     def current_config(self) -> ServerConfig:
         port, _ = self.port_from_form()
@@ -183,32 +251,38 @@ class PlainGui(tk.Tk):
     def load_to_form(self, cfg: ServerConfig) -> None:
         self._preview_suspended = True
         try:
-            self.v_path.set(cfg.share_path)
-            self.v_port.set(str(cfg.port))
-            if 1 <= cfg.port <= 65535:
-                self._port_fallback = cfg.port
-            self.v_prefix.set(cfg.path_prefix)
-            self.v_upload.set(cfg.allow_upload)
-            self.v_delete.set(cfg.allow_delete)
-            self.v_search.set(cfg.allow_search)
-            self.v_archive.set(cfg.allow_archive)
-            self.v_symlink.set(cfg.allow_symlink)
-            self.v_cors.set(cfg.enable_cors)
-            self.v_custom_ui.set(cfg.custom_ui)
-            self.v_assets_dir.set(cfg.assets_dir)
-            self.v_web_title.set(cfg.web_title)
-            self.v_favicon_path.set(cfg.favicon_path)
-            self.v_hidden.set(cfg.hidden)
-            self.v_render.set(cfg.render_mode)
-            self.v_savelog.set(cfg.save_log)
-            self.v_logpath.set(cfg.log_path)
-            self.v_cert.set(cfg.tls_cert)
-            self.v_key.set(cfg.tls_key)
-            self.v_auth_user.set(cfg.auth_user)
-            self.v_auth_pass.set(cfg.auth_pass)
+            self._load_fields(cfg)
         finally:
             self._preview_suspended = False
             self._refresh_preview()
+
+    def _load_fields(self, cfg: ServerConfig) -> None:
+        self.v_path.set(cfg.share_path)
+        bindlist = getattr(self, "bindlist", None)
+        if bindlist is not None and bindlist.items:
+            bindlist.set_selection(cfg.effective_binds())
+        self.v_port.set(str(cfg.port))
+        if 1 <= cfg.port <= 65535:
+            self._port_fallback = cfg.port
+        self.v_prefix.set(cfg.path_prefix)
+        self.v_upload.set(cfg.allow_upload)
+        self.v_delete.set(cfg.allow_delete)
+        self.v_search.set(cfg.allow_search)
+        self.v_archive.set(cfg.allow_archive)
+        self.v_symlink.set(cfg.allow_symlink)
+        self.v_cors.set(cfg.enable_cors)
+        self.v_custom_ui.set(cfg.custom_ui)
+        self.v_assets_dir.set(cfg.assets_dir)
+        self.v_web_title.set(cfg.web_title)
+        self.v_favicon_path.set(cfg.favicon_path)
+        self.v_hidden.set(cfg.hidden)
+        self.v_render.set(cfg.render_mode)
+        self.v_savelog.set(cfg.save_log)
+        self.v_logpath.set(cfg.log_path)
+        self.v_cert.set(cfg.tls_cert)
+        self.v_key.set(cfg.tls_key)
+        self.v_auth_user.set(cfg.auth_user)
+        self.v_auth_pass.set(cfg.auth_pass)
 
     def _save(self) -> None:
         self.app_cfg.current_config = self.current_config().to_dict()
@@ -217,190 +291,34 @@ class PlainGui(tk.Tk):
         except OSError as e:
             self._log(f"配置保存失败：{e}")
 
-    # ---------------- 界面 ----------------
-    def _build_ui(self) -> None:
-        self.columnconfigure(0, weight=3)
-        self.columnconfigure(1, weight=2)
-        self.rowconfigure(1, weight=1)
-        self.rowconfigure(2, weight=1)
+    # ---------------- 网卡与恢复 ----------------
+    def _fill_binds(self, items: list, selected: list[str]) -> None:
+        self._bind_items = list(items)
+        self.bindlist.set_items(self._bind_items, selected)
 
-        header = tk.Frame(self, padx=8, pady=8)
-        header.grid(row=0, column=0, columnspan=2, sticky="ew")
-        self.btn_start = tk.Button(header, text="开启共享", command=self._start)
-        self.btn_start.pack(side="left")
-        self.btn_stop = tk.Button(header, text="停止", command=self._stop, state="disabled")
-        self.btn_stop.pack(side="left", padx=(6, 0))
-        tk.Label(header, textvariable=self.v_status).pack(side="left", padx=(12, 0))
+    def _set_bind_selection(self, selected: list[str]) -> None:
+        self.bindlist.set_selection(selected)
 
-        left = tk.Frame(self)
-        left.grid(row=1, column=0, sticky="nsew", padx=(8, 4), pady=(0, 4))
-        left.columnconfigure(0, weight=1)
-        left.rowconfigure(1, weight=1)
-        tabs = tk.Frame(left)
-        tabs.grid(row=0, column=0, sticky="w")
-        self._btn_tab_basic = tk.Button(
-            tabs, text="基础", relief="sunken",
-            command=lambda: self._show_tab("basic"))
-        self._btn_tab_basic.pack(side="left")
-        self._btn_tab_adv = tk.Button(
-            tabs, text="高级", relief="raised",
-            command=lambda: self._show_tab("adv"))
-        self._btn_tab_adv.pack(side="left")
-        self._tab_basic = tk.Frame(left, padx=8, pady=8)
-        self._tab_adv = tk.Frame(left, padx=8, pady=8)
-        self._tab_basic.grid(row=1, column=0, sticky="nsew")
-        self._tab_adv.grid(row=1, column=0, sticky="nsew")
-        self._build_basic_tab(self._tab_basic)
-        self._build_adv_tab(self._tab_adv)
-        self._show_tab("basic")
-        self._build_right_panel()
-        self._build_log_panel()
-
-    def _show_tab(self, name: str) -> None:
-        """经典 tk 没有 Notebook，手动用按钮切换两层 Frame（零主题开销）。"""
-        if name == "adv":
-            self._tab_adv.tkraise()
-            self._btn_tab_adv.configure(relief="sunken")
-            self._btn_tab_basic.configure(relief="raised")
-        else:
-            self._tab_basic.tkraise()
-            self._btn_tab_basic.configure(relief="sunken")
-            self._btn_tab_adv.configure(relief="raised")
-
-    def _build_basic_tab(self, parent: tk.Frame) -> None:
-        parent.columnconfigure(1, weight=1)
-        tk.Label(parent, text="共享目录").grid(row=0, column=0, sticky="w")
-        ent_path = tk.Entry(parent, textvariable=self.v_path)
-        ent_path.grid(row=0, column=1, sticky="ew", padx=4)
-        btn_browse = tk.Button(parent, text="选择", command=self._browse_dir)
-        btn_browse.grid(row=0, column=2)
-        btn_open = tk.Button(parent, text="打开目录", command=self._open_share_dir)
-        btn_open.grid(row=0, column=3, padx=(4, 0))
-
-        tk.Label(parent, text="共享网卡").grid(row=1, column=0, columnspan=4, sticky="w", pady=(8, 0))
-        lb = tk.Listbox(parent, height=8, selectmode="extended", exportselection=False)
-        lb.grid(row=2, column=0, columnspan=4, sticky="nsew")
-        lb.bind("<<ListboxSelect>>", lambda _e: self._refresh_preview())
-        self.lb_binds = lb
-        parent.rowconfigure(2, weight=1)
-        btn_refresh = tk.Button(parent, text="刷新网卡", command=self._refresh_binds)
-        btn_refresh.grid(row=3, column=0, sticky="w", pady=(4, 0))
-
-        port_row = tk.Frame(parent)
-        port_row.grid(row=4, column=0, columnspan=4, sticky="w", pady=(8, 0))
-        tk.Label(port_row, text="端口").pack(side="left")
-        ent_port = tk.Entry(port_row, textvariable=self.v_port, width=8)
-        ent_port.pack(side="left", padx=(4, 0))
-        btn_port = tk.Button(port_row, text="检测", command=self._check_port)
-        btn_port.pack(side="left", padx=(4, 0))
-
-        opts = tk.Frame(parent)
-        opts.grid(row=5, column=0, columnspan=4, sticky="w", pady=(8, 0))
-        boxes = []
-        for text, var in (("允许上传", self.v_upload), ("允许删除", self.v_delete),
-                          ("允许搜索", self.v_search), ("允许归档下载", self.v_archive),
-                          ("允许符号链接", self.v_symlink), ("启用 CORS", self.v_cors),
-                          ("网页美化界面", self.v_custom_ui)):
-            cb = tk.Checkbutton(opts, text=text, variable=var)
-            cb.pack(side="left", padx=(0, 10))
-            boxes.append(cb)
-        cb_log = tk.Checkbutton(opts, text="保存访问日志", variable=self.v_savelog,
-                                command=self._on_savelog_change)
-        cb_log.pack(side="left")
-        boxes.append(cb_log)
-
-        self.config_widgets += [ent_path, btn_browse, lb, btn_refresh, ent_port,
-                                btn_port, *boxes]
-
-    def _adv_row(self, parent: tk.Frame, row: int, label: str, var: tk.StringVar,
-                 button_text: str = "", command=None, show: str = "") -> tk.Entry:
-        tk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=2)
-        ent = tk.Entry(parent, textvariable=var, show=show)
-        ent.grid(row=row, column=1, sticky="ew", padx=4, pady=2)
-        if button_text:
-            btn = tk.Button(parent, text=button_text, command=command)
-            btn.grid(row=row, column=2, pady=2)
-            self.config_widgets.append(btn)
-        self.config_widgets.append(ent)
-        return ent
-
-    def _build_adv_tab(self, parent: tk.Frame) -> None:
-        parent.columnconfigure(1, weight=1)
-        self._adv_row(parent, 0, "路径前缀", self.v_prefix)
-        self._adv_row(parent, 1, "认证用户", self.v_auth_user)
-        self._adv_row(parent, 2, "认证密码", self.v_auth_pass, show="*")
-        tk.Label(parent, text="渲染模式").grid(row=3, column=0, sticky="w", pady=2)
-        opt = tk.OptionMenu(parent, self.v_render, *RENDER_MODES)
-        opt.grid(row=3, column=1, sticky="ew", padx=4, pady=2)
-        self.config_widgets.append(opt)
-        self._adv_row(parent, 4, "隐藏路径", self.v_hidden)
-        self._adv_row(parent, 5, "网页标题", self.v_web_title)
-        self._adv_row(parent, 6, "站点图标", self.v_favicon_path, "选择", self._pick_favicon)
-        self._adv_row(parent, 7, "皮肤目录", self.v_assets_dir, "选择", self._pick_assets)
-        self._adv_row(parent, 8, "访问日志路径", self.v_logpath, "选择", self._pick_log)
-        self._adv_row(parent, 9, "TLS 证书", self.v_cert, "选择", self._pick_cert)
-        self._adv_row(parent, 10, "TLS 私钥", self.v_key, "选择", self._pick_key)
-        self._adv_row(parent, 11, "dufs 程序", self.v_dufs, "选择", self._pick_dufs)
-
-    def _build_right_panel(self) -> None:
-        right = tk.Frame(self, padx=4, pady=4)
-        right.grid(row=1, column=1, sticky="nsew", padx=(0, 8), pady=(0, 4))
-        right.columnconfigure(0, weight=1)
-        right.rowconfigure(1, weight=1)
-        right.rowconfigure(4, weight=1)
-
-        tk.Label(right, text="访问地址").grid(row=0, column=0, sticky="w")
-        self.lb_urls = tk.Listbox(right, height=6, exportselection=False)
-        self.lb_urls.grid(row=1, column=0, sticky="nsew")
-        url_btns = tk.Frame(right)
-        url_btns.grid(row=2, column=0, sticky="w", pady=(4, 0))
-        tk.Button(url_btns, text="复制", command=self._copy_url).pack(side="left")
-        tk.Button(url_btns, text="打开", command=self._open_url).pack(side="left", padx=(4, 0))
-        self.lbl_url_hint = tk.Label(right, text="")
-        self.lbl_url_hint.grid(row=3, column=0, sticky="w", pady=(2, 4))
-
-        tk.Label(right, text="失败详情").grid(row=4, column=0, sticky="nw")
-        self.detail_text = tk.Text(right, height=6, wrap="word", state="disabled")
-        self.detail_text.grid(row=5, column=0, sticky="nsew")
-
-    def _build_log_panel(self) -> None:
-        box = tk.Frame(self, padx=8, pady=8)
-        box.grid(row=2, column=0, columnspan=2, sticky="nsew")
-        box.columnconfigure(0, weight=1)
-        box.rowconfigure(1, weight=1)
-        head = tk.Frame(box)
-        head.grid(row=0, column=0, columnspan=2, sticky="ew")
-        tk.Label(head, text="运行日志").pack(side="left")
-        tk.Button(head, text="导出…", command=self._export_log).pack(side="right")
-        tk.Button(head, text="清空", command=self._clear_log).pack(side="right", padx=(0, 4))
-        self.log_text = tk.Text(box, height=10, wrap="none", font="TkFixedFont",
-                                state="disabled")
-        self.log_text.grid(row=1, column=0, sticky="nsew")
-        vsb = tk.Scrollbar(box, orient="vertical", command=self.log_text.yview)
-        vsb.grid(row=1, column=1, sticky="ns")
-        self.log_text.configure(yscrollcommand=vsb.set)
-
-    # ---------------- 恢复配置 ----------------
     def _apply_saved_binds(self, binds: list[str]) -> None:
-        selected, invalid = apply_saved(binds, self._bind_items)
-        self._set_bind_selection(selected)
+        selected, invalid = apply_saved(binds, self.bindlist.items)
+        self.bindlist.set_selection(selected)
         if invalid:
             self._log("以下监听地址已失效，已自动回退：" + "、".join(invalid))
 
-    def _set_bind_selection(self, selected: list[str]) -> None:
-        chosen = set(selected)
-        self.lb_binds.selection_clear(0, "end")
-        for i, item in enumerate(self._bind_items):
-            if item.bindable and item.address in chosen:
-                self.lb_binds.selection_set(i)
+    def _list_interfaces_fresh(self):
+        clear_local_ips_cache()
+        return list_interfaces()
 
-    def _fill_binds(self, items: list, selected: list[str]) -> None:
-        self._bind_items = list(items)
-        self.lb_binds.delete(0, "end")
-        for item in self._bind_items:
-            name = f"  {item.display_name}" if item.display_name else ""
-            self.lb_binds.insert("end", f"{item.address}{name}")
-        self._set_bind_selection(selected)
+    def _refresh_binds(self) -> None:
+        if self.service.active:
+            return
+        before = [item.address for item in self._bind_items]
+        selected = self.selected_binds()
+        items = self._list_interfaces_fresh()
+        self._fill_binds(items, selected)
+        if [item.address for item in items] != before:
+            self._log(f"网卡列表已刷新：{len(items)} 个地址")
+        self._refresh_preview()
 
     def _restore(self) -> None:
         if self.app_cfg.notice:
@@ -416,30 +334,75 @@ class PlainGui(tk.Tk):
         if raw.get("bind") or raw.get("binds"):
             self._apply_saved_binds(cfg.effective_binds())
         else:
-            self._set_bind_selection(default_binds(self._bind_items))
+            self.bindlist.select_defaults()
+        self._reload_profiles(self.app_cfg.current)
         self._render()
 
-    def _refresh_binds(self) -> None:
-        if self.service.active:
+    # ---------------- 方案 ----------------
+    def _reload_profiles(self, select: str = "") -> None:
+        names = list(self.app_cfg.profiles)
+        menu = self.cmb_profile["menu"]
+        menu.delete(0, "end")
+        if names:
+            for name in names:
+                menu.add_radiobutton(label=name, variable=self.v_profile,
+                                     value=name,
+                                     command=lambda n=name: self._select_profile(n))
+        else:
+            menu.add_command(label="（暂无方案）", state="disabled")
+        self.v_profile.set(select if select in names else "")
+
+    def _select_profile(self, name: str) -> None:
+        self.v_profile.set(name)
+        self._switch_profile()
+
+    def _save_profile(self) -> None:
+        name = dialogs.ask_string(
+            self, "保存方案", "给这套配置起个名字：",
+            initial=self.v_profile.get() or "", max_len=40)
+        if not name:
             return
-        before = [item.address for item in self._bind_items]
-        selected = self.selected_binds()
-        clear_local_ips_cache()
-        items = list_interfaces()
-        self._fill_binds(items, selected)
-        if [item.address for item in items] != before:
-            self._log(f"网卡列表已刷新：{len(items)} 个地址")
-        self._refresh_preview()
+        self.app_cfg.profiles[name] = self.current_config().to_dict()
+        self.app_cfg.current = name
+        self._reload_profiles(name)
+        self._save()
+        self._log(f"已保存方案：{name}")
+
+    def _switch_profile(self) -> None:
+        name = self.v_profile.get()
+        data = self.app_cfg.profiles.get(name)
+        if not data:
+            return
+        cfg = ServerConfig.from_dict(data)
+        self.load_to_form(cfg)
+        if data.get("bind") or data.get("binds"):
+            self._apply_saved_binds(cfg.effective_binds())
+        else:
+            self.bindlist.select_defaults()
+            self._refresh_preview()
+        self.app_cfg.current = name
+        self._log(f"已切换到方案：{name}")
+
+    def _delete_profile(self) -> None:
+        name = self.v_profile.get()
+        if name and dialogs.ask_yes_no(
+                self, "删除方案", f"删除方案「{name}」？\n此操作不可撤销",
+                ok_text="删除", destructive=True, default_ok=False):
+            self.app_cfg.profiles.pop(name, None)
+            self._reload_profiles()
+            self._save()
 
     # ---------------- 预览与状态渲染 ----------------
     def _active_states(self) -> list:
         snap = self.service.snapshot()
-        return [st for st in snap.states if (st.bind or "").strip() and st.live]
+        return [st for st in snap.states
+                if (st.bind or "").strip() and st.live]
 
     def _address_rows(self) -> list[tuple[str, str, str]]:
         states = self._active_states()
         if states:
-            return [(st.url, st.display, st.status_text) for st in states if st.url]
+            return [(st.url, st.display, st.status_text)
+                    for st in states if st.url]
         cfg = self.current_config()
         if not cfg.share_path:
             return []
@@ -463,28 +426,122 @@ class PlainGui(tk.Tk):
     def _refresh_preview(self) -> None:
         if self._preview_suspended:
             return
-        self._render_urls()
+        self._refresh_addr_list()
 
-    def _render_urls(self) -> None:
+    def _refresh_addr_list(self) -> None:
+        if not hasattr(self, "addr_list"):
+            return
         rows = self._address_rows()
         self._url_rows = rows
-        self.lb_urls.delete(0, "end")
-        if rows:
-            for url, label, status in rows:
-                self.lb_urls.insert("end", f"{url}    [{status}] {label}")
-            self.lbl_url_hint.configure(text="")
+        self.addr_list.set_rows(rows, empty_text=self._addr_empty_hint())
+        self._render_aux_status()
+
+    def _on_binds_change(self, _count: int = 0) -> None:
+        self._refresh_preview()
+
+    def _aux_ip_parts(self) -> list[tuple[str, str]]:
+        states = self._active_states()
+        if states:
+            raw = [(st.bind, AUX_STATUS_COLORS.get(st.status_text,
+                                                   DARK["muted"]))
+                   for st in states]
         else:
-            self.lbl_url_hint.configure(text=self._addr_empty_hint())
+            cfg = self.current_config()
+            raw = [(bind, DARK["muted"]) for bind in cfg.effective_binds()]
+        order = sort_loopback_last([ip for ip, _ in raw])
+        color_of: dict[str, str] = {}
+        for ip, color in raw:
+            color_of.setdefault(ip, color)
+        return [(ip, color_of[ip]) for ip in order]
+
+    def _render_aux_status(self) -> None:
+        canvas = getattr(self, "aux_canvas", None)
+        if canvas is None:
+            return
+        self._hide_aux_tooltip()
+        try:
+            canvas.delete("all")
+        except Exception:  # noqa: BLE001
+            return
+        parts = self._aux_ip_parts()
+        self._aux_full = " · ".join(ip for ip, _ in parts)
+        self._aux_truncated = False
+        if not parts:
+            self._aux_full = ""
+            try:
+                canvas.create_text(2, 11, anchor="w", text="未选择地址",
+                                   fill=DARK["muted"],
+                                   font=fonts()["caption"])
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        colors = {color for _, color in parts}
+        if DARK["danger"] in colors:
+            fill = DARK["danger"]
+        elif DARK["warn"] in colors:
+            fill = DARK["warn"]
+        elif DARK["fg"] in colors:
+            fill = DARK["fg"]
+        else:
+            fill = DARK["muted"]
+        try:
+            item = canvas.create_text(2, 11, anchor="w", text=self._aux_full,
+                                      fill=fill, font=fonts()["mono"])
+            width = canvas.winfo_width()
+            if width > 40:
+                _shown, truncated = _fit_canvas_text(
+                    canvas, item, self._aux_full, width - 6)
+                self._aux_truncated = truncated
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _show_aux_tooltip(self, event=None) -> None:
+        if not getattr(self, "_aux_truncated", False):
+            return
+        self._hide_aux_tooltip()
+        try:
+            tip = tk.Toplevel(self)
+            tip.overrideredirect(True)
+            tip.configure(bg=DARK["border"])
+            tk.Label(tip, text=self._aux_full, bg=DARK["card"],
+                     fg=DARK["fg"], font=fonts()["caption"],
+                     padx=8, pady=4).pack(padx=1, pady=1)
+            x = (event.x_root + 12) if event is not None else self.winfo_rootx()
+            y = (event.y_root + 16) if event is not None else self.winfo_rooty()
+            tip.geometry(f"+{x}+{y}")
+            self._aux_tip = tip
+        except Exception:  # noqa: BLE001
+            self._aux_tip = None
+
+    def _hide_aux_tooltip(self, _event=None) -> None:
+        tip = getattr(self, "_aux_tip", None)
+        if tip is not None:
+            try:
+                tip.destroy()
+            except Exception:  # noqa: BLE001
+                pass
+        self._aux_tip = None
+
+    def _on_addr_overflow(self, hidden: int) -> None:
+        if not hasattr(self, "lbl_addr_count"):
+            return
+        try:
+            self.lbl_addr_count.configure(
+                text=f"还有 {hidden} 个未显示" if hidden else "")
+        except Exception:  # noqa: BLE001
+            pass
 
     def _set_config_enabled(self, enabled: bool) -> None:
-        for w in self.config_widgets:
+        for w in list(self.config_widgets):
             try:
-                w.configure(state="normal" if enabled else "disabled")
+                if hasattr(w, "set_enabled"):
+                    w.set_enabled(enabled)
+                else:
+                    w.configure(state="normal" if enabled else "disabled")
             except tk.TclError:
                 pass
 
     def _sync_runtime(self, snap) -> None:
-        """工作线程定位/更换 dufs 后，把路径与版本同步到界面并记一次日志。"""
         if not snap.runtime_checked:
             return
         key = (snap.runtime_path, snap.runtime_version)
@@ -501,6 +558,11 @@ class PlainGui(tk.Tk):
             self._log("未找到 dufs 可执行文件，请手动选择，"
                       "或运行 tools/fetch_dufs.py 下载")
 
+    def _set_status_color(self, kind: str = "idle") -> None:
+        color = {"run": DARK["ok"], "err": DARK["danger"],
+                 "warn": DARK["warn"]}.get(kind, DARK["muted"])
+        self.dot.configure(fg=color, bg=DARK["panel"])
+
     def _render(self) -> None:
         snap = self.service.snapshot()
         if snap.starting:
@@ -511,31 +573,145 @@ class PlainGui(tk.Tk):
                     or self._pending_stop)
         if self._pending_stop:
             text = SERVICE_STATUS_TEXT[ServiceStatus.STOPPING]
+            kind = "warn"
         elif self._pending_start:
             text = SERVICE_STATUS_TEXT[ServiceStatus.STARTING]
+            kind = "warn"
         else:
             text = snap.status_text
+            kind = {Level.RUN: "run", Level.ERR: "err",
+                    Level.WARN: "warn"}.get(snap.level, "idle")
         self.v_status.set(text)
+        self._set_status_color(kind)
         self.btn_start.configure(state="disabled" if busy else "normal")
         can_stop = (not snap.fatal and not snap.stopping and not self._pending_stop
                     and (self._pending_start or snap.starting
                          or (snap.running and not self._pending_start)))
         self.btn_stop.configure(state="normal" if can_stop else "disabled")
         self._set_config_enabled(not busy)
-        self._render_urls()
+        self._render_status_rows()
         self._sync_runtime(snap)
-        self.detail_text.configure(state="normal")
-        self.detail_text.delete("1.0", "end")
-        if snap.failures_text:
-            self.detail_text.insert("1.0", snap.failures_text)
-        self.detail_text.configure(state="disabled")
+        self._update_detail_area()
+        if self.adv_win is not None and self.adv_win.winfo_exists():
+            try:
+                self._refresh_adv_hint()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _render_status_rows(self) -> None:
+        host = getattr(self, "status_rows_host", None)
+        if host is None:
+            return
+        for child in host.winfo_children():
+            child.destroy()
+        states = self._active_states()
+        shown: list = []
+        if states:
+            problems = [st for st in states
+                        if not st.running
+                        and st.status is not InstanceStatus.STARTING]
+            shown = problems[:MAX_STATUS_ROWS]
+            for i, st in enumerate(shown):
+                row = tk.Frame(host, bg=DARK["panel"])
+                row.grid(row=i, column=0, sticky="ew", pady=(0, 2))
+                row.columnconfigure(1, weight=1)
+                color = STATUS_COLORS.get(st.status_text, DARK["muted"])
+                tk.Label(row, text="●", bg=DARK["panel"], fg=color,
+                         font=("Microsoft YaHei UI", 8)).grid(
+                    row=0, column=0, padx=(0, 6))
+                tk.Label(row, text=st.bind, bg=DARK["panel"], fg=DARK["fg"],
+                         font=fonts()["mono"], anchor="w").grid(
+                    row=0, column=1, sticky="w")
+                tk.Label(row, text=st.status_text, bg=DARK["panel"], fg=color,
+                         font=("Microsoft YaHei UI", 9), anchor="e").grid(
+                    row=0, column=2, sticky="e", padx=(8, 0))
+            rest = len(problems) - len(shown)
+            if rest > 0:
+                tk.Label(host, text=f"另有 {rest} 个地址异常，详见下方失败详情",
+                         bg=DARK["panel"], fg=DARK["muted"],
+                         font=fonts()["caption"], anchor="w").grid(
+                    row=len(shown), column=0, sticky="w", pady=(2, 0))
+        if shown:
+            try:
+                host.configure(height=0)
+            except Exception:  # noqa: BLE001
+                pass
+        else:
+            try:
+                host.configure(height=1)
+            except Exception:  # noqa: BLE001
+                pass
+        self._refresh_addr_list()
+
+    # ---------------- 失败详情 ----------------
+    def _toggle_detail(self) -> None:
+        self.detail_expanded = not self.detail_expanded
+        self._render_detail_body()
+
+    def _render_detail_body(self) -> None:
+        try:
+            if self.detail_expanded:
+                self.detail_body.grid()
+                self.btn_detail_toggle.configure(text="收起")
+            else:
+                self.detail_body.grid_remove()
+                self.btn_detail_toggle.configure(text="展开")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _update_detail_area(self, force_expand: bool = False) -> None:
+        snap = self.service.snapshot()
+        failed = [st for st in snap.states
+                  if not st.running and st.status not in (
+                      InstanceStatus.IDLE, InstanceStatus.STARTING,
+                      InstanceStatus.STOPPED)]
+        if not snap.failures_text:
+            try:
+                self.detail_holder.grid_remove()
+                self.detail_text.configure(state="normal")
+                self.detail_text.delete("1.0", "end")
+                self.detail_text.configure(state="disabled")
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        text = snap.failures_text
+        try:
+            self.lbl_detail_title.configure(
+                text=f"启动失败详情（{len(failed)} 项）" if failed
+                else "启动失败详情")
+            self.detail_text.configure(state="normal")
+            self.detail_text.delete("1.0", "end")
+            self.detail_text.insert("1.0", text)
+            self.detail_text.configure(state="disabled")
+            lines = max(1, text.count("\n") + 1)
+            shown = max(DETAIL_MIN_LINES, min(DETAIL_MAX_LINES, lines))
+            self.detail_text.configure(height=shown)
+            if lines > shown:
+                self.detail_vsb.grid()
+            else:
+                self.detail_vsb.grid_remove()
+        except Exception:  # noqa: BLE001
+            pass
+        if force_expand:
+            self.detail_expanded = True
+        try:
+            self.detail_holder.grid()
+            self._render_detail_body()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self.detail_text.yview_moveto(0)
+        except Exception:  # noqa: BLE001
+            pass
 
     # ---------------- 按钮动作 ----------------
-    def _confirm(self, title: str, message: str, ok_text: str, destructive: bool) -> bool:
-        return bool(messagebox.askyesno(title, message, parent=self))
+    def _confirm(self, title: str, message: str, ok_text: str,
+                 destructive: bool) -> bool:
+        return bool(dialogs.ask_yes_no(self, title, message, ok_text=ok_text,
+                                       destructive=destructive))
 
     def _error(self, title: str, message: str) -> None:
-        messagebox.showerror(title, message, parent=self)
+        dialogs.show_error(self, title, message)
 
     def _hooks(self) -> Hooks:
         return Hooks(confirm=self._confirm, error=self._error,
@@ -560,109 +736,45 @@ class PlainGui(tk.Tk):
         if d:
             self.v_path.set(d)
 
-    def _check_port(self) -> None:
-        port, err = self.port_from_form()
-        if err:
-            messagebox.showwarning("端口无效", err, parent=self)
+    def _open_binds(self) -> None:
+        snap = self.service.snapshot()
+        if snap.busy or self._pending_start or self._pending_stop:
             return
-        cfg = self.current_config()
-        binds = cfg.effective_binds()
-        if not binds:
-            messagebox.showwarning("未选择网卡", "请先勾选至少一个共享网卡。", parent=self)
+        before = [item.address for item in self.bindlist.items]
+        result = dialogs.select_binds(
+            self, list(self.bindlist.items), self.bindlist.selected(),
+            lister=self._list_interfaces_fresh, refresh_on_open=True)
+        if result is None:
             return
-        occupied = [b for b in binds if port_in_use(port, cfg.check_host(b))]
-        if not occupied:
-            messagebox.showinfo("端口可用", f"端口 {port} 在所有已选地址上均可用", parent=self)
-            return
-        free = find_free_port(port, cfg.check_host(occupied[0]))
-        if messagebox.askyesno(
-                "端口已被占用",
-                f"端口 {port} 在以下地址上已被占用：\n" + "\n".join(occupied)
-                + f"\n\n是否改用 {free}？", parent=self):
-            self.v_port.set(str(free))
-            self._log(f"端口 {port} 被占用，已切换到 {free}")
+        chosen, items = result
+        self._fill_binds(items, chosen)
+        if [item.address for item in items] != before:
+            self._log(f"网卡列表已刷新：{len(items)} 个地址")
+        self._log("共享网卡已更新：" + ("、".join(chosen) or "无"))
 
-    def _on_savelog_change(self) -> None:
-        if self.v_savelog.get() and not self.v_logpath.get().strip():
-            self.v_logpath.set(str(app_data_dir() / "dufs-access.log"))
-
-    def _pick_file(self, title: str, var: tk.StringVar, types) -> None:
-        p = filedialog.askopenfilename(title=title, filetypes=types, parent=self)
-        if p:
-            var.set(p)
-
-    def _pick_favicon(self) -> None:
-        self._pick_file("选择站点图标（favicon）", self.v_favicon_path,
-                        [("图标", "*.ico"), ("所有文件", "*.*")])
-
-    def _pick_cert(self) -> None:
-        self._pick_file("选择证书文件", self.v_cert,
-                        [("证书", "*.crt *.pem"), ("所有文件", "*.*")])
-
-    def _pick_key(self) -> None:
-        self._pick_file("选择私钥文件", self.v_key,
-                        [("私钥", "*.key *.pem"), ("所有文件", "*.*")])
-
-    def _pick_log(self) -> None:
-        p = filedialog.asksaveasfilename(defaultextension=".log",
-                                         initialfile="dufs-access.log", parent=self)
-        if p:
-            self.v_logpath.set(p)
-
-    def _pick_assets(self) -> None:
-        d = filedialog.askdirectory(title="选择网页皮肤目录（须含 index.html）", parent=self)
-        if not d:
-            return
-        ok, msg = dufsbin.validate_assets_dir(d)
-        if not ok:
-            messagebox.showerror("皮肤目录无效", msg, parent=self)
-            return
-        self.v_assets_dir.set(d)
-
-    def _choose_dufs_path(self) -> str:
-        return filedialog.askopenfilename(
-            title="选择 dufs 可执行文件",
-            filetypes=[("可执行文件", "*.exe;dufs"), ("所有文件", "*.*")],
-            parent=self) or ""
-
-    def _pick_dufs(self) -> None:
-        p = self._choose_dufs_path()
-        if p:
-            self.service.request_adopt(p)
-
-    def _selected_url(self) -> str:
-        picked = self.lb_urls.curselection()
-        if not picked:
-            return ""
-        index = picked[0]
-        return self._url_rows[index][0] if index < len(self._url_rows) else ""
-
-    def _copy_url(self) -> None:
-        url = self._selected_url()
-        if not url:
-            return
+    def _copy_one_url(self, url: str) -> None:
         self.clipboard_clear()
         self.clipboard_append(url)
         self._log(f"已复制：{url}")
 
-    def _open_url(self) -> None:
-        url = self._selected_url()
+    def _open_url(self, url: str) -> None:
         if not url:
             return
         if url not in self.service.snapshot().running_urls:
             self._log("服务未运行，请先开启共享")
-            messagebox.showinfo("服务未运行", "请先开启共享，再打开网页。", parent=self)
+            dialogs.show_info(self, "服务未运行", "请先开启共享，再打开网页。")
             return
         webbrowser.open(url)
 
     def _open_share_dir(self) -> None:
         action, path, note = share_dir_action(self.current_config().share_path)
         if action == "empty":
-            messagebox.showinfo("尚未配置共享目录", note, parent=self)
+            dialogs.show_info(self, "尚未配置共享目录", note)
             return
         if action == "missing":
             self._log(note)
-            messagebox.showwarning("共享目录不存在", note, parent=self)
+            dialogs.show_warning(self, "共享目录不存在",
+                                 note + "\n\n请检查路径，或重新选择目录。")
             return
         try:
             if action == "file":
@@ -671,9 +783,128 @@ class PlainGui(tk.Tk):
                 os.startfile(str(path))
         except Exception as exc:  # noqa: BLE001
             self._log(f"打开目录失败：{exc}")
-            messagebox.showerror("打开目录失败", f"{path}\n\n{exc}", parent=self)
+            dialogs.show_error(self, "打开目录失败", f"{path}\n\n{exc}")
             return
         self._log(f"已在资源管理器打开：{path}")
+
+    def _check_port(self) -> None:
+        port, err = self.port_from_form()
+        if err:
+            dialogs.show_warning(self, "端口无效", err)
+            return
+        cfg = self.current_config()
+        binds = cfg.effective_binds()
+        if not binds:
+            dialogs.show_warning(self, "未选择网卡", "请先勾选至少一个共享网卡。")
+            return
+        occupied = [b for b in binds if port_in_use(port, cfg.check_host(b))]
+        if not occupied:
+            dialogs.show_info(self, "端口可用",
+                              f"端口 {port} 在所有已选地址上均可用")
+            return
+        free = find_free_port(port, cfg.check_host(occupied[0]))
+        if dialogs.ask_yes_no(
+                self, "端口已被占用",
+                f"端口 {port} 在以下地址上已被占用：\n" + "\n".join(occupied)
+                + f"\n\n是否改用 {free}？", ok_text="改用"):
+            self.v_port.set(str(free))
+            self._log(f"端口 {port} 被占用，已切换到 {free}")
+
+    def _on_savelog_change(self) -> None:
+        if self.v_savelog.get() and not self.v_logpath.get().strip():
+            self.v_logpath.set(str(app_data_dir() / "dufs-access.log"))
+        self._refresh_preview()
+
+    def _on_perm_change(self, var: tk.BooleanVar, _text: str) -> None:
+        self._refresh_preview()
+
+    # ---------------- 网页外观 ----------------
+    def _apply_web_meta(self) -> None:
+        ok, title = webtweak.check_title(self.v_web_title.get())
+        if not ok:
+            dialogs.show_warning(self.adv_win or self, "网页标题无效", title)
+            return
+        self.v_web_title.set(title)
+        self._save()
+        text = (f"网页标题已保存：{title}" if title
+                else "网页标题已恢复为 dufs 官方标题")
+        self._log(f"{text}（下次开启共享生效）")
+        try:
+            self.lbl_web_hint.configure(text=f"{text}；下次开启共享生效",
+                                        fg=DARK["ok"])
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _pick_favicon(self) -> None:
+        p = filedialog.askopenfilename(
+            title="选择站点图标（favicon）",
+            filetypes=[("图标", "*.ico"), ("所有文件", "*.*")])
+        if not p:
+            return
+        data, msg = webtweak.favicon_bytes(p)
+        if data is None:
+            dialogs.show_error(self, "图标不可用", msg)
+            return
+        self.v_favicon_path.set(p)
+        self._save()
+        self._log(f"站点图标已保存：{p}（下次开启共享生效）")
+        try:
+            self.lbl_web_hint.configure(text="站点图标已保存；下次开启共享生效",
+                                        fg=DARK["ok"])
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _reset_favicon(self) -> None:
+        self.v_favicon_path.set("")
+        self._save()
+        self._log("站点图标已恢复为 dufs 官方图标（下次开启共享生效）")
+        try:
+            self.lbl_web_hint.configure(text="已恢复官方图标；下次开启共享生效",
+                                        fg=DARK["muted"])
+        except Exception:  # noqa: BLE001
+            pass
+
+    # ---------------- 文件选择 ----------------
+    def _pick_log(self) -> None:
+        p = filedialog.asksaveasfilename(defaultextension=".log",
+                                         initialfile="dufs-access.log")
+        if p:
+            self.v_logpath.set(p)
+
+    def _pick_cert(self) -> None:
+        p = filedialog.askopenfilename(
+            title="选择证书文件",
+            filetypes=[("证书", "*.crt *.pem"), ("所有文件", "*.*")])
+        if p:
+            self.v_cert.set(p)
+
+    def _pick_key(self) -> None:
+        p = filedialog.askopenfilename(
+            title="选择私钥文件",
+            filetypes=[("私钥", "*.key *.pem"), ("所有文件", "*.*")])
+        if p:
+            self.v_key.set(p)
+
+    def _pick_assets(self) -> None:
+        d = filedialog.askdirectory(
+            title="选择网页皮肤目录（须含 index.html）")
+        if not d:
+            return
+        ok, msg = dufsbin.validate_assets_dir(d)
+        if not ok:
+            dialogs.show_error(self, "皮肤目录无效", msg)
+            return
+        self.v_assets_dir.set(d)
+
+    def _choose_dufs_path(self) -> str:
+        return filedialog.askopenfilename(
+            title="选择 dufs 可执行文件",
+            filetypes=[("可执行文件", "*.exe;dufs"), ("所有文件", "*.*")]) or ""
+
+    def _pick_dufs(self) -> None:
+        p = self._choose_dufs_path()
+        if p:
+            self.service.request_adopt(p)
 
     # ---------------- 日志 ----------------
     def _log_at_bottom(self) -> bool:
@@ -707,11 +938,19 @@ class PlainGui(tk.Tk):
             return
         self._log_scroll_pending = True
         try:
-            self.after_idle(self._scroll_log_end)
+            self._log_scroll_after_id = self.after_idle(self._scroll_log_end)
         except Exception:  # noqa: BLE001
             self._log_scroll_pending = False
+            self._log_scroll_after_id = None
 
     def _scroll_log_end(self) -> None:
+        after_id = self._log_scroll_after_id
+        self._log_scroll_after_id = None
+        if after_id is not None:
+            try:
+                self.after_cancel(after_id)
+            except tk.TclError:
+                pass
         self._log_scroll_pending = False
         try:
             self.log_text.see("end")
@@ -726,14 +965,14 @@ class PlainGui(tk.Tk):
 
     def _export_log(self) -> None:
         p = filedialog.asksaveasfilename(defaultextension=".log",
-                                         initialfile="dufs-gui.log", parent=self)
+                                         initialfile="dufs-gui.log")
         if not p:
             return
         content = self.log_text.get("1.0", "end")
         try:
             Path(p).write_text(content, encoding="utf-8")
         except OSError as e:
-            messagebox.showerror("导出失败", f"{e}\n\n路径：{p}", parent=self)
+            dialogs.show_error(self, "导出失败", f"{e}\n\n路径：{p}")
             self._log(f"日志导出失败：{e}")
             return
         self._log(f"日志已导出：{p}")
@@ -756,6 +995,16 @@ class PlainGui(tk.Tk):
 
     def destroy(self) -> None:
         self._cancel_drain()
+        for attr in ("_chrome_after_id", "_log_scroll_after_id"):
+            after_id = getattr(self, attr, None)
+            if after_id is not None:
+                try:
+                    self.after_cancel(after_id)
+                except tk.TclError:
+                    pass
+                setattr(self, attr, None)
+        self._log_scroll_pending = False
+        self._hide_aux_tooltip()
         super().destroy()
 
     def _drain_queues(self) -> None:
@@ -787,6 +1036,9 @@ class PlainGui(tk.Tk):
                     and not self._pending_stop
                     and self.service.snapshot().running):
                 self._save()
+            if (any(isinstance(e, StartFinished) for e in events)
+                    and not self.service.snapshot().running):
+                self._update_detail_area(force_expand=True)
             self._render()
         if not self._closing:
             self._schedule_drain()
@@ -801,7 +1053,8 @@ class PlainGui(tk.Tk):
             path = crashlog.write_report("界面回调异常", text)
             self._log(f"界面出错：{val}（详情见 {path}）")
             try:
-                messagebox.showerror("出错了", f"{val}\n\n完整日志：\n{path}", parent=self)
+                dialogs.show_error(self, "出错了",
+                                   f"{val}\n\n完整日志：\n{path}")
             except Exception:  # noqa: BLE001
                 pass
         except Exception:  # noqa: BLE001
@@ -810,9 +1063,8 @@ class PlainGui(tk.Tk):
     def on_close(self) -> None:
         snap = self.service.snapshot()
         if snap.busy or self._pending_start or self._pending_stop:
-            if not messagebox.askyesno(
-                    "退出", "服务正在运行或启动中，退出将停止共享，确定吗？",
-                    parent=self):
+            if not dialogs.ask_yes_no(
+                    self, "退出", "服务正在运行或启动中，退出将停止共享，确定吗？"):
                 return
         self._closing = True
         try:
@@ -831,7 +1083,6 @@ def main() -> None:
     timing.mark("first_frame")
     timing.mark("mainloop")
     app.mainloop()
-    # 窗口销毁后再有界等待工作线程收尾，避免进程退出时 daemon 线程被急停
     try:
         app.service.wait_closed(2.0)
     except Exception:  # noqa: BLE001

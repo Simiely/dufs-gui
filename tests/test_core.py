@@ -83,9 +83,9 @@ class UiRegressionTest(unittest.TestCase):
                          "命令预览标签不得写死 wraplength")
 
     def test_plain_ui_has_no_theme_dependency(self):
-        """界面已换成最原始的经典 tk 控件，不应再导入已删除的自绘主题/skin 模块。"""
+        """界面使用经典 tk 平面深色：不再依赖已删除的自绘圆角/PNG 主题模块。"""
         src = ui_source()
-        for name in ("core.theme", "ui.roundrect", "ui.dialog", "ui.layout"):
+        for name in ("core.theme", "ui.roundrect", "ui.dialog", "core.raster"):
             self.assertNotIn(name, src)
         self.assertIn("from core.service import", src)
 

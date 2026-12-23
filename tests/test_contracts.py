@@ -69,22 +69,37 @@ class AstGateTest(unittest.TestCase):
         self.assertNotIn("LIVE_STATUS", app_src)
 
     def test_app_uses_classic_tk_only(self):
-        src = (ROOT / "app.py").read_text(encoding="utf-8")
-        self.assertNotIn("ttk", src, "最朴素的经典 tk 界面不应再依赖 ttk")
-        tree = ast.parse(src)
+        ui_files = [ROOT / "app.py"] + sorted((ROOT / "ui").glob("*.py"))
+        for path in ui_files:
+            src = path.read_text(encoding="utf-8")
+            tree = ast.parse(src)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        self.assertNotIn(alias.name, ("tkinter.ttk", "ttk"),
+                                         f"{path.name} 导入了 ttk")
+                if (isinstance(node, ast.ImportFrom)
+                        and node.module and node.module.startswith("tkinter")):
+                    for alias in node.names:
+                        self.assertNotIn(alias.name, ("ttk", "messagebox"),
+                                         f"{path.name} 导入了 {alias.name}")
+        app_src = (ROOT / "app.py").read_text(encoding="utf-8")
+        tree = ast.parse(app_src)
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module == "tkinter":
-                self.assertEqual([a.name for a in node.names], ["filedialog", "messagebox"])
+                self.assertEqual([a.name for a in node.names], ["filedialog"])
 
     def test_ui_start_does_not_build_launch_plans(self):
         """界面层不得调用启动计划构建（含皮肤目录/文件 stat）；该活归工作线程。"""
+        for path in [ROOT / "app.py"] + sorted((ROOT / "ui").glob("*.py")):
+            app_src = path.read_text(encoding="utf-8")
+            self.assertNotIn("build_launch_plan", app_src)
+            tree = ast.parse(app_src)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    self.assertNotEqual(node.module, "core.launch",
+                                        f"{path.name} 不应导入 core.launch")
         app_src = (ROOT / "app.py").read_text(encoding="utf-8")
-        self.assertNotIn("build_launch_plan", app_src)
-        tree = ast.parse(app_src)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module:
-                self.assertNotEqual(node.module, "core.launch",
-                                    "app.py 不应导入 core.launch")
         svc_tree = ast.parse((ROOT / "core" / "service.py").read_text(encoding="utf-8"))
         for cls in [n for n in svc_tree.body
                     if isinstance(n, ast.ClassDef) and n.name == "Service"]:
