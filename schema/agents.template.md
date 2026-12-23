@@ -1,6 +1,6 @@
 # AGENTS.md · dufs-gui 项目规则
 
-> 📌 **文档基线**：2026-12-23 —— 下载/上传完成日志、隐藏成功页面 GET 原始日志与彩色提示（v1.8.12）
+> 📌 **文档基线**：2026-12-23 —— 下载/上传完成日志、隐藏成功页面 GET 原始日志、彩色提示与方案/技能归档（v1.8.13）
 > 更新文档/代码后请更新此行（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 >
 > 本文件由 `tools/repo-kit/generate.py` 从 [`schema/agents.template.md`](schema/agents.template.md)

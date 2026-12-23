@@ -1,6 +1,6 @@
 # AGENTS.md · dufs-gui 项目规则
 
-> 📌 **文档基线**：2026-12-23 —— 下载/上传完成日志、隐藏成功页面 GET 原始日志与彩色提示（v1.8.12）
+> 📌 **文档基线**：2026-12-23 —— 下载/上传完成日志、隐藏成功页面 GET 原始日志、彩色提示与方案/技能归档（v1.8.13）
 > 更新文档/代码后请更新此行（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 >
 > 本文件由 `tools/repo-kit/generate.py` 从 [`schema/agents.template.md`](schema/agents.template.md)
@@ -103,8 +103,8 @@ pwsh tools/update-repo-kit.ps1 -Check
 
 ## 当前规模
 
-- 页面：29（critical=0）
-- 按 type：explanation=25, how-to=2, reference=2
+- 页面：33（critical=0）
+- 按 type：explanation=28, how-to=3, reference=2
 - 词表版本：2.10.0
 
 ## 边界

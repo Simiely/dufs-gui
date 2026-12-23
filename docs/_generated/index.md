@@ -24,6 +24,7 @@ related: []
 |---|---|---|---|---|---|
 | [打包、产物校验与供应链](../打包与供应链.md) | standard | active | @simiely | normal | `build.bat` |
 | [使用指南：配置项、打包流程与排障的完整说明](../使用指南.md) | standard | active | @simiely | normal | `core/launch.py` |
+| [技能：无可见 GUI 的桌面程序走查与验收](../技能/无可见GUI走查.md) | note | active | @simiely | normal | `docs/walkthrough/report.md` |
 
 ### reference
 
@@ -36,6 +37,9 @@ related: []
 
 | 页面 | kind | status | owner | tier | source |
 |---|---|---|---|---|---|
+| [方案：基于 dufs 访问日志的下载与上传完成提示](../方案记录/访问日志完成提示.md) | decision | active | @simiely | normal | `core/downloads.py` |
+| [方案：精简配置方案与高级设置后的旧配置兼容](../方案记录/配置精简与兼容.md) | decision | active | @simiely | normal | `core/config.py` |
+| [方案：单工作线程、双通道事件总线与统一协作取消](../方案记录/内核并发与取消.md) | decision | active | @simiely | normal | `core/service.py` |
 | [经验总结：dufs-gui 的失败模式与做法](../经验总结.md) | note | active | @simiely | normal | `DEVELOPMENT.md` |
 
 ## Reports
@@ -76,11 +80,15 @@ related: []
 
 | id | 标题 | type | kind | status |
 |---|---|---|---|---|
+| `decision.access-log-transfers` | [方案：基于 dufs 访问日志的下载与上传完成提示](../方案记录/访问日志完成提示.md) | explanation | decision | active |
+| `decision.config-pruning` | [方案：精简配置方案与高级设置后的旧配置兼容](../方案记录/配置精简与兼容.md) | explanation | decision | active |
+| `decision.kernel-concurrency` | [方案：单工作线程、双通道事件总线与统一协作取消](../方案记录/内核并发与取消.md) | explanation | decision | active |
 | `docs.build` | [打包、产物校验与供应链](../打包与供应链.md) | how-to | standard | active |
 | `docs.experience-summary` | [经验总结：dufs-gui 的失败模式与做法](../经验总结.md) | explanation | note | active |
 | `docs.index` | [Dufs GUI 文档索引](../index.md) | reference | index | active |
 | `docs.knowledge-summary` | [知识总结：dufs-gui 的技术事实与不变量](../知识总结.md) | reference | note | active |
 | `docs.usage` | [使用指南：配置项、打包流程与排障的完整说明](../使用指南.md) | how-to | standard | active |
+| `howto.headless-gui-walkthrough` | [技能：无可见 GUI 的桌面程序走查与验收](../技能/无可见GUI走查.md) | how-to | note | active |
 | `pitfall.assets-needs-index-html` | [dufs 因 --assets 目录缺 index.html 直接拒绝启动](../问题记录/问题：dufs因assets目录缺少index.html拒绝启动.md) | explanation | pitfall | resolved |
 | `pitfall.bat-utf8-cmd` | [中文 .bat 存成 UTF-8 会被 cmd 逐行当命令执行](../问题记录/问题：UTF-8编码的中文bat被cmd当成命令执行.md) | explanation | pitfall | resolved |
 | `pitfall.canvas-card-height-pinned` | [圆角卡片锁死内容高度，动态行被卡片下边缘裁掉](../问题记录/问题：圆角卡片锁死内容高度导致动态行被裁切.md) | explanation | pitfall | resolved |
