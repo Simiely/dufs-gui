@@ -529,6 +529,24 @@ class ActionsTest(AppTestBase):
             info.assert_called_once_with(gui, "服务未运行",
                                          "请先开启共享，再打开网页。")
         self.assertIn("服务未运行，请先开启共享", self.log_text(gui))
+        failed_url = "http://10.0.0.5:5123/"
+        failed = InstanceView(
+            bind="10.0.0.5", label="以太网", url=failed_url, port=5123,
+            status=InstanceStatus.FAILED, status_text="失败",
+            detail="端口被占用", degraded=False)
+        self.fake.snap = make_snap(
+            status=ServiceStatus.RUNNING, status_text="1 个中 0 个已启动 · 1 个失败",
+            level=Level.WARN, running=True, busy=True,
+            states=(view, failed), failures_text="10.0.0.5: 端口被占用",
+            running_urls=(url,))
+        gui._render()
+        with mock.patch.object(self.appmod.dialogs, "show_info") as info, \
+                mock.patch.object(self.appmod.webbrowser, "open") as wb:
+            gui._open_url(failed_url)
+            wb.assert_not_called()
+            info.assert_called_once_with(
+                gui, "该地址未运行",
+                "这个共享地址当前未运行，请查看服务状态或失败详情。")
 
     def test_browse_and_pick_buttons_update_vars(self):
         gui = self.make_gui()

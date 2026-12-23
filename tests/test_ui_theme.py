@@ -217,6 +217,43 @@ class DarkThemeContractTest(unittest.TestCase):
             + name_f.measure("中文网卡名称") + cols)
         win.destroy()
 
+    def test_bind_rows_bind_wheel_arrow_focus_and_highlight(self):
+        items = [NetIf(f"网卡{i}", f"10.0.0.{i + 1}", 4, "ethernet",
+                       True, False) for i in range(22)]
+        items.insert(1, NetIf("断开网卡", "10.0.0.99", 4, "ethernet",
+                              False, False))
+        win = dialogs.build_bind_window(self.gui, items,
+                                        selected=["10.0.0.1"])
+        self.addCleanup(lambda: win.destroy() if win.winfo_exists() else None)
+        listing = win.binds_list
+        self.assertTrue(win._binds_scroll)
+        row = listing._rows[0]
+        for widget in (listing.inner, listing.canvas, row["row"], row["cb"],
+                       row["addr_label"], row["name_label"]):
+            self.assertTrue(widget.bind("<MouseWheel>"),
+                            f"{widget} 必须响应滚轮")
+        for key in ("<Up>", "<Down>"):
+            self.assertTrue(row["cb"].bind(key), f"复选框必须绑定 {key}")
+        target = listing._rows[2]["cb"]
+        with mock.patch.object(target, "focus_set") as focus, \
+                mock.patch.object(listing, "_scroll_to_row") as scroll:
+            self.assertEqual(listing._move_focus(0, 1), "break")
+            focus.assert_called_once_with()
+            scroll.assert_called_once_with(2)
+        with mock.patch.object(listing._rows[0]["cb"],
+                               "focus_set") as focus:
+            self.assertEqual(listing._move_focus(0, -1), "break")
+            focus.assert_not_called()
+
+        listing._paint_row_focus(row, True)
+        self.assertEqual(str(row["addr_label"].cget("bg")), DARK["sel"])
+        self.assertEqual(str(row["cb"].cget("bg")), DARK["sel"])
+        listing._paint_row_focus(row, False)
+        self.assertEqual(str(row["addr_label"].cget("bg")), DARK["panel"])
+        self.assertEqual(str(row["cb"].cget("bg")), DARK["panel"])
+        self.assertEqual(listing._on_wheel(mock.Mock(delta=-120)), "break")
+        win.destroy()
+
     def test_bind_window_refresh_add_remove_and_empty_roundtrip(self):
         two = [
             NetIf("回环", "127.0.0.1", 4, "loopback", True, True),

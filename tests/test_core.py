@@ -208,6 +208,21 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(back.profiles["x"]["port"], 1)
             self.assertNotIn("recent_paths", p.read_text(encoding="utf-8"))
 
+    def test_missing_current_profile_cleared_with_notice(self):
+        cfg = AppConfig.from_dict({
+            "profiles": {"工作": {"port": 6001}},
+            "current": "已删除的方案",
+            "current_config": {"port": 6001},
+        })
+        self.assertEqual(cfg.current, "")
+        self.assertIn("不存在", cfg.notice)
+        ok = AppConfig.from_dict({
+            "profiles": {"工作": {"port": 6001}},
+            "current": "工作",
+            "current_config": {"port": 6001},
+        })
+        self.assertEqual(ok.current, "工作")
+
     def test_web_title_validation(self):
         """网页标题做清洗与长度限制；空值表示使用 dufs 官方标题。"""
         self.assertEqual(webtweak.sanitize_title("   "), "")
