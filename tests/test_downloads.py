@@ -1,4 +1,4 @@
-"""下载完成日志解析测试（dufs 访问日志 -> 友好下载完成事件）。"""
+"""下载/上传完成日志解析测试（dufs 访问日志 -> 友好完成事件）。"""
 
 from __future__ import annotations
 
@@ -76,7 +76,12 @@ class DownloadTrackerTest(unittest.TestCase):
             _line("GET /files/missing.txt", status=404),
             _line("GET /files/a.txt", status=304),
             _line("HEAD /files/a.txt"),
-            _line("PUT /files/a.txt", status=201),
+            _line("MKCOL /files/newdir", status=201),
+            _line("PUT /files/docs/", status=201),
+            _line("PUT /files", status=201),
+            _line("PUT /other/new.txt", status=201),
+            _line("PUT /files/new.txt", status=500),
+            _line("PATCH /files/a.txt", status=400),
             _line("DELETE /files/a.txt", status=200),
             _line("GET /other/a.txt"),
             _line("GET /files/a.txt", level="WARN", status=500),
@@ -88,6 +93,35 @@ class DownloadTrackerTest(unittest.TestCase):
         self.assertEqual(tracker.process_lines([_line("GET /files/a.txt")]),
                          [_line("GET /files/a.txt")])
 
+    def test_upload_put_and_patch_completion_log(self):
+        tracker = self.tracker(path_prefix="files")
+        out = tracker.process_lines([
+            _line("PUT /files/new.txt", status=201, ip="10.0.0.2"),
+            _line("PATCH /files/a.txt", status=204, ip="10.0.0.3"),
+            _line("PUT /files/sub/c.txt", status=201, ip="10.0.0.4"),
+        ])
+        self.assertEqual(out, [
+            "上传完成：new.txt（来自 10.0.0.2） · 还有 2 个在上传",
+            "上传完成：a.txt（来自 10.0.0.3） · 还有 1 个在上传",
+            "上传完成：sub/c.txt（来自 10.0.0.4） · 当前无上传",
+        ])
+
+    def test_mixed_batch_tracks_download_and_upload_separately(self):
+        tracker = self.tracker()
+        out = tracker.process_lines([
+            _line("GET /a.txt", ip="10.0.0.2"),
+            _line("PUT /new.txt", status=201, ip="10.0.0.3"),
+            _line("GET /docs/b.bin", ip="10.0.0.4"),
+        ])
+        self.assertEqual(out, [
+            "下载完成：a.txt（来自 10.0.0.2） · 还有 1 个在下载",
+            "上传完成：new.txt（来自 10.0.0.3） · 当前无上传",
+            "下载完成：docs/b.bin（来自 10.0.0.4） · 当前无下载",
+        ])
+        self.assertEqual(tracker.process_lines([
+            _line("PUT /new.txt", status=201),
+        ]), ["上传完成：new.txt（来自 192.168.1.5） · 当前无上传"])
+
     def test_single_file_share(self):
         tracker = DownloadTracker()
         tracker.set_config(ServerConfig(share_path=str(self.root / "a.txt")))
@@ -97,6 +131,8 @@ class DownloadTrackerTest(unittest.TestCase):
                          ["下载完成：a.txt（来自 192.168.1.5） · 当前无下载"])
         self.assertEqual(tracker.process_lines([_line("GET /other.txt")]),
                          [_line("GET /other.txt")])
+        self.assertEqual(tracker.process_lines([
+            _line("PUT /a.txt", status=201)]), [_line("PUT /a.txt", status=201)])
 
 
 if __name__ == "__main__":

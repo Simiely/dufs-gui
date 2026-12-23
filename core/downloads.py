@@ -1,8 +1,10 @@
-"""把 dufs 访问日志里的文件下载转成友好的下载完成日志。
+"""把 dufs 访问日志里的文件下载/上传转成友好的完成日志。
 
 dufs 0.47 只在开始响应时写一行访问日志（没有字节数/完成事件），所以这里以
-成功的 GET 文件访问日志作为一次下载事件，并在同一批日志内提示剩余下载数，
-例如：下载完成：a.txt（来自 192.168.1.5） · 还有 1 个在下载。
+成功的 GET 文件访问日志作为下载事件、成功的 PUT/PATCH 文件访问日志作为上传事件，
+并在同一批日志内分别提示剩余数量，例如：
+下载完成：a.txt（来自 192.168.1.5） · 还有 1 个在下载
+上传完成：b.txt（来自 192.168.1.5） · 当前无上传
 """
 
 from __future__ import annotations
@@ -27,14 +29,15 @@ _IGNORED_QUERY = {"hash", "search", "simple"}
 
 
 @dataclass(frozen=True)
-class DownloadEvent:
+class TransferEvent:
+    kind: str
     ip: str
     display: str
     archive: bool = False
 
 
 class DownloadTracker:
-    """按当前共享配置识别下载请求；无活动配置时原样返回日志。"""
+    """按当前共享配置识别下载/上传请求；无活动配置时原样返回日志。"""
 
     def __init__(self) -> None:
         self._cfg: ServerConfig | None = None
@@ -46,36 +49,51 @@ class DownloadTracker:
         cfg = self._cfg
         if cfg is None or not lines:
             return list(lines)
-        parsed: list[tuple[str, DownloadEvent | None]] = [
+        parsed: list[tuple[str, TransferEvent | None]] = [
             (line, self.parse_line(line, cfg)) for line in lines
         ]
-        total = sum(1 for _, event in parsed if event is not None)
-        if total == 0:
+        totals = {"download": 0, "upload": 0}
+        for _, event in parsed:
+            if event is not None:
+                totals[event.kind] += 1
+        if not any(totals.values()):
             return list(lines)
+        seen = {"download": 0, "upload": 0}
         out: list[str] = []
-        seen = 0
         for line, event in parsed:
             if event is None:
                 out.append(line)
                 continue
-            seen += 1
-            remain = total - seen
-            suffix = (f"还有 {remain} 个在下载" if remain > 0
-                      else "当前无下载")
-            kind = "打包下载完成" if event.archive else "下载完成"
+            seen[event.kind] += 1
+            remain = totals[event.kind] - seen[event.kind]
+            if event.kind == "download":
+                word = "下载"
+                kind = "打包下载完成" if event.archive else "下载完成"
+            else:
+                word = "上传"
+                kind = "上传完成"
+            suffix = (f"还有 {remain} 个在{word}" if remain > 0
+                      else f"当前无{word}")
             out.append(f"{kind}：{event.display}（来自 {event.ip}） · {suffix}")
         return out
 
     def parse_line(self, line: str,
-                   cfg: ServerConfig) -> DownloadEvent | None:
+                   cfg: ServerConfig) -> TransferEvent | None:
         match = _ACCESS_RE.search(line)
         if not match:
             return None
-        if match.group("method").upper() != "GET":
-            return None
-        if int(match.group("status")) not in (200, 206):
-            return None
-        parts = urlsplit(match.group("target"))
+        method = match.group("method").upper()
+        status = int(match.group("status"))
+        ip = match.group("ip")
+        target = match.group("target")
+        if method == "GET" and status in (200, 206):
+            return self._parse_download(ip, target, cfg)
+        if method in ("PUT", "PATCH") and status in (200, 201, 204, 206):
+            return self._parse_upload(ip, target, cfg)
+        return None
+
+    def _resolve(self, target: str, cfg: ServerConfig):
+        parts = urlsplit(target)
         raw_path = unquote(parts.path or "/")
         prefix = normalize_prefix(cfg.path_prefix)
         if prefix:
@@ -93,31 +111,50 @@ class DownloadTracker:
         query = parse_qs(parts.query, keep_blank_values=True)
         if any(key in query for key in _IGNORED_QUERY):
             return None
+        return raw_path, rel, query
+
+    def _parse_download(self, ip: str, target: str,
+                        cfg: ServerConfig) -> TransferEvent | None:
+        resolved = self._resolve(target, cfg)
+        if resolved is None:
+            return None
+        _raw_path, rel, query = resolved
         is_zip = "zip" in query
         root = Path(cfg.share_path.strip())
         if not root.exists():
             return None
         if root.is_file():
             if rel in ("", ".") or rel == root.name:
-                return DownloadEvent(ip=match.group("ip"),
-                                     display=root.name)
+                return TransferEvent("download", ip, root.name)
             return None
         if not root.is_dir():
             return None
         if rel in ("", "."):
             if is_zip:
-                return DownloadEvent(ip=match.group("ip"),
-                                     display="整个共享目录（zip 打包）",
-                                     archive=True)
+                return TransferEvent("download", ip,
+                                     "整个共享目录（zip 打包）", archive=True)
             return None
-        target = root / rel
-        if target.is_file() and not is_zip:
-            return DownloadEvent(ip=match.group("ip"), display=rel)
-        if is_zip and target.is_dir():
-            return DownloadEvent(ip=match.group("ip"),
-                                 display=f"{rel}/（zip 打包）",
+        target_path = root / rel
+        if target_path.is_file() and not is_zip:
+            return TransferEvent("download", ip, rel)
+        if is_zip and target_path.is_dir():
+            return TransferEvent("download", ip, f"{rel}/（zip 打包）",
                                  archive=True)
-        if is_zip and target.is_file():
-            return DownloadEvent(ip=match.group("ip"),
-                                 display=f"{rel}（zip）", archive=True)
+        if is_zip and target_path.is_file():
+            return TransferEvent("download", ip, f"{rel}（zip）", archive=True)
         return None
+
+    def _parse_upload(self, ip: str, target: str,
+                      cfg: ServerConfig) -> TransferEvent | None:
+        resolved = self._resolve(target, cfg)
+        if resolved is None:
+            return None
+        raw_path, rel, _query = resolved
+        if raw_path.endswith("/") or rel in ("", "."):
+            return None
+        root = Path(cfg.share_path.strip())
+        if not root.is_dir():
+            return None
+        if (root / rel).is_dir():
+            return None
+        return TransferEvent("upload", ip, rel)
