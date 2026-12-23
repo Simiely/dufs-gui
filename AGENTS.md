@@ -1,6 +1,6 @@
 # AGENTS.md · dufs-gui 项目规则
 
-> 📌 **文档基线**：2026-12-23 —— 平面深色经典 tk 重构 + 场景走查 v1.8.4 修复与文档纠偏
+> 📌 **文档基线**：2026-12-23 —— 平面深色经典 tk 重构 + 场景走查三轮（v1.8.6）修复与文档纠偏
 > 更新文档/代码后请更新此行（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 >
 > 本文件由 `tools/repo-kit/generate.py` 从 [`schema/agents.template.md`](schema/agents.template.md)
@@ -41,8 +41,10 @@
 8. **长文本宽度按真实字体测量，不要按字符数估算**。`ui/theme.py` 的 `font_object/text_width/ellipsize_with`
    用于网卡弹窗标题与行省略；超长名称省略后悬停 `_RowTip` 显示完整值。
 9. **网卡多选不要改回下拉单选**。UI 定稿是「查看网卡」模态弹窗（`ui/bindlist.py` 紧凑模式），
-   ≤20 行一次显示、超出滚动，方向键/空格/Tab 可操作；刷新保留仍存在勾选并显示新增/移除计数。
-   事件泵轮询必须 `finally` 自续订、单事件异常隔离（见 [队列轮询异常坑](docs/问题记录/问题：队列轮询里的异常让界面永久停摆.md)）。
+   ≤20 行一次显示、超出滚动；滚轮必须绑到行/复选框/标签（Canvas create_window 的行事件不冒泡到 Canvas），
+   方向键在可绑定行间移动焦点并滚动高亮，空格勾选、Tab 进出；刷新保留仍存在勾选并显示新增/移除计数。
+   事件泵轮询必须 `finally` 自续订、单事件异常隔离（见 [队列轮询异常坑](docs/问题记录/问题：队列轮询里的异常让界面永久停摆.md)）；
+   列表行级事件绑定见 [滚轮/方向键坑](docs/问题记录/问题：滚动弹窗的行控件漏绑滚轮与方向键.md)。
 10. **不要把多地址改回单进程 `-b a,b`**。任一地址端口被占会让整进程失败；现方案是每地址一个进程 +
     同一 Job Object，实现单地址失败隔离。
 11. **网卡排序只改 `core/netif.py`**。顺序：物理 IPv4（有线优先、私有网段优先）→ 其他 IPv4 →
@@ -96,8 +98,8 @@ pwsh tools/update-repo-kit.ps1 -Check
 
 ## 当前规模
 
-- 页面：28（critical=0）
-- 按 type：explanation=24, how-to=2, reference=2
+- 页面：29（critical=0）
+- 按 type：explanation=25, how-to=2, reference=2
 - 词表版本：2.10.0
 
 ## 边界

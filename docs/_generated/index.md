@@ -45,7 +45,7 @@ related: []
 | [2026-11-16 文档审计：按单项目规范 2.1.1 迁移与 8 处内容纠偏](../audits/2026-11-16-dufs-gui.md) | archived | @simiely | normal | `CHANGELOG.md` |
 | [第 6 批改造报告：网页标题、站点图标、圆角与版本号](../round-report.md) | archived | @simiely | normal | `CHANGELOG.md` |
 | [启动实测：单文件外壳 + onedir 落地缓存的取舍依据](../startup-benchmark-20261104.md) | archived | @simiely | normal | `CHANGELOG.md` |
-| [场景走查报告（v1.8.4，第 1–2 轮）](../walkthrough/report.md) | active | @simiely | normal | `CHANGELOG.md` |
+| [场景走查报告（v1.8.4–v1.8.6，第 1–3 轮）](../walkthrough/report.md) | active | @simiely | normal | `CHANGELOG.md` |
 | [场景走查 · 能力清单（走查基线）](../walkthrough/capabilities.md) | active | @simiely | normal | `CHANGELOG.md` |
 | [场景走查 · 素材剧本与覆盖矩阵](../walkthrough/scenarios.md) | active | @simiely | normal | `CHANGELOG.md` |
 
@@ -67,6 +67,7 @@ related: []
 | [弹窗「关闭」按钮绕过统一清理会让引用残留、_render 访问已销毁控件](../问题记录/问题：弹窗关闭按钮绕过统一清理导致引用泄漏.md) | medium | 反复打开/关闭高级设置后，adv_win 仍非空；config_widgets 每轮增长 8 个已销毁复选控件；运行状态刷新时 _set_config_enabled 操作死控件或内存缓慢增长。 | `docs.usage` | resolved |
 | [停止后迟到的异步结果覆盖状态](../问题记录/问题：停止后迟到的异步结果覆盖状态.md) | medium | 启动中点了停止，地址状态一度变成「已停止」，等待线程返回后又跳成「失败（进程未启动）」，汇总显示「全部启动失败」。 | `docs.usage` | resolved |
 | [端口还在编辑就生成了访问地址](../问题记录/问题：端口还在编辑就生成了访问地址.md) | medium | 把端口框里的数字删掉，或敲成 abc/70000，上方地址预览依旧显示 http://192.168.1.5:5000/；复制出来、生成二维码都是这个端口，而实际启动时会被校验拦下。 | `docs.usage` | resolved |
+| [滚动列表只给 Canvas 绑滚轮，行控件盖满后滚不动、方向键无导航](../问题记录/问题：滚动弹窗的行控件漏绑滚轮与方向键.md) | medium | 网卡超过 20 行（或小屏需要滚动）时，鼠标放在列表行/勾选框上滚滚轮无反应，只有贴边 Canvas 或滚动条能动；Tab 到复选框后按上下方向键无反应，焦点行也看不出在哪。 | `docs.usage` | resolved |
 | [退出时配置写失败会把程序卡在打开状态](../问题记录/问题：退出时配置写失败把程序卡在打开状态.md) | medium | 点关闭（或在提示里点了「退出」）后窗口不消失，日志有时多一条崩溃信息；只能从任务管理器结束进程。 | `docs.usage` | resolved |
 | [spec 文件里没有 OS 全局变量，写了就 NameError 中断打包](../问题记录/问题：spec文件里OS变量未定义导致打包中断.md) | medium | 双击 build.bat 打包直接中断，报 NameError: name 'OS' is not defined。 | `docs.usage` | resolved |
 | [ttk 下拉弹层与勾选框的配色不吃 ttk.Style](../问题记录/问题：ttk下拉列表与复选框在深色下不可见.md) | medium | 深色界面下下拉箭头看不见、勾选态分辨不出；改 ttk.Style 毫无反应且不报错。 | `docs.usage` | resolved |
@@ -94,12 +95,13 @@ related: []
 | `pitfall.port-edit-shows-fallback-url` | [端口还在编辑就生成了访问地址](../问题记录/问题：端口还在编辑就生成了访问地址.md) | explanation | pitfall | resolved |
 | `pitfall.queue-heartbeat-stops-on-error` | [队列轮询里的一个异常会让界面永久停摆](../问题记录/问题：队列轮询里的异常让界面永久停摆.md) | explanation | pitfall | resolved |
 | `pitfall.retry-on-occupied-port` | [端口被占也去「去皮肤重试」，把别人的监听当成启动成功](../问题记录/问题：端口被占时去皮肤重试把别人的监听当成启动成功.md) | explanation | pitfall | resolved |
+| `pitfall.row-widgets-miss-wheel-and-arrow-keys` | [滚动列表只给 Canvas 绑滚轮，行控件盖满后滚不动、方向键无导航](../问题记录/问题：滚动弹窗的行控件漏绑滚轮与方向键.md) | explanation | pitfall | resolved |
 | `pitfall.save-failure-blocks-exit` | [退出时配置写失败会把程序卡在打开状态](../问题记录/问题：退出时配置写失败把程序卡在打开状态.md) | explanation | pitfall | resolved |
 | `pitfall.spec-os-undefined` | [spec 文件里没有 OS 全局变量，写了就 NameError 中断打包](../问题记录/问题：spec文件里OS变量未定义导致打包中断.md) | explanation | pitfall | resolved |
 | `pitfall.ttk-dark-widgets` | [ttk 下拉弹层与勾选框的配色不吃 ttk.Style](../问题记录/问题：ttk下拉列表与复选框在深色下不可见.md) | explanation | pitfall | resolved |
 | `report.audit-20261116` | [2026-11-16 文档审计：按单项目规范 2.1.1 迁移与 8 处内容纠偏](../audits/2026-11-16-dufs-gui.md) | explanation | report | archived |
 | `report.round6` | [第 6 批改造报告：网页标题、站点图标、圆角与版本号](../round-report.md) | explanation | report | archived |
 | `report.startup-benchmark` | [启动实测：单文件外壳 + onedir 落地缓存的取舍依据](../startup-benchmark-20261104.md) | explanation | report | archived |
-| `report.walkthrough-20261223` | [场景走查报告（v1.8.4，第 1–2 轮）](../walkthrough/report.md) | explanation | report | active |
+| `report.walkthrough-20261223` | [场景走查报告（v1.8.4–v1.8.6，第 1–3 轮）](../walkthrough/report.md) | explanation | report | active |
 | `report.walkthrough-capabilities` | [场景走查 · 能力清单（走查基线）](../walkthrough/capabilities.md) | explanation | report | active |
 | `report.walkthrough-scenarios` | [场景走查 · 素材剧本与覆盖矩阵](../walkthrough/scenarios.md) | explanation | report | active |

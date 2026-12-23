@@ -3,6 +3,23 @@
 本项目版本格式：`主版本.次版本.修订`，按版本倒序分节。
 版本号唯一定义在 [`core/__init__.py`](core/__init__.py) 的 `APP_VERSION`，界面标题与打包产物名均从它派生，不要在多处改。
 
+## [1.8.6] - 2026-12-23
+
+场景走查第 3 轮（用户追加，静态读码 + 隐藏 Tk 边界探测）：
+
+- **W-10 网卡弹窗滚动与键盘（🟡）**：滚轮绑定从只绑 Canvas 扩展到 Canvas/inner/每行/复选框/标签
+  （Canvas create_window 的行控件接收事件不冒泡）；Canvas 设 `yscrollincrement=行高`；
+  复选框 `<Up>/<Down>` 跳过不可绑定行移动焦点并滚到可见区，FocusIn/Out 高亮整行；
+  空格勾选、Tab 进出保持可用。新增回归 `test_bind_rows_bind_wheel_arrow_focus_and_highlight`。
+- **W-11 失败地址打开文案（🟡）**：运行中部分地址失败时点该行置灰「打开」，不再误报
+  「服务未运行」，改为「该地址未运行，请查看服务状态或失败详情」；未运行文案保持原样。
+- **W-12 配置失效 current（⚪）**：`AppConfig.from_dict` 发现 `current` 指向不存在方案时清空并写入
+  `notice`，避免 UI 空选却持续保存悬空 current；新增回归 `test_missing_current_profile_cleared_with_notice`。
+- **W-13 文档/素材纠偏（⚪）**：报告第 1–3 轮、W-09 措辞、使用指南的滚轮/焦点/失败文案/方案切换保存语义、
+  AGENTS 模板与 docs 索引、新增坑记录「滚动弹窗的行控件漏绑滚轮与方向键」同步更新。
+- 验证：291 项测试通过（skipped=1），pyflakes 0，`check_repo`/`generate --check` PASS，
+  `DufsGui-v1.8.6.exe --selftest` 通过；未启动可见 GUI，真机观感与滚轮手感待用户自测。
+
 ## [1.8.5] - 2026-12-23
 
 界面回归旧版平面深色经典 tk（960×720 两栏 5:6 六卡片），并按 scenario-walkthrough v3 完成全量走查与修复：
