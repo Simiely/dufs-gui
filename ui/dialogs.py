@@ -100,53 +100,6 @@ def _message_label(body: tk.Frame, text: str) -> tk.Message:
     return msg
 
 
-def ask_string(parent: tk.Misc, title: str, prompt: str,
-               initial: str = "", max_len: int = 80) -> str | None:
-    """深色文本输入框；取消返回 None。"""
-    win = _new_window(parent, title)
-    body = _card(win)
-    label(body, prompt, bg="panel", fg="fg",
-          font_spec=fonts()["body"]).pack(anchor="w")
-    var = tk.StringVar(master=win, value=initial or "")
-    from .theme import entry
-
-    ent = entry(body, textvariable=var, width=1)
-    ent.pack(fill="x", pady=(SPACE["sm"], SPACE["xs"]), ipady=3)
-    hint = label(body, "", bg="panel", fg="muted",
-                 font_spec=fonts()["caption"])
-    hint.pack(anchor="w")
-
-    def submit(_event=None):
-        value = var.get().strip()
-        if not value:
-            hint.configure(text="名称不能为空", fg=DARK["danger"])
-            return "break"
-        if len(value) > max_len:
-            hint.configure(text=f"名称最长 {max_len} 个字符", fg=DARK["danger"])
-            return "break"
-        _finish(win, value)
-        return "break"
-
-    foot = _foot(win)
-    FlatButton(foot, "取消", command=lambda: _finish(win, None), width=5,
-               kind="outline", bg="bg", font_spec=fonts()["caption"]).pack(
-        side="right")
-    FlatButton(foot, "确定", command=submit, width=5, kind="accent",
-               bg="bg", font_spec=ui_font(9, "bold")).pack(
-        side="right", padx=(0, SPACE["sm"]))
-    ent.bind("<Return>", submit)
-    win.bind("<Return>", submit)
-    win.bind("<Escape>", lambda _e: _finish(win, None))
-    try:
-        ent.focus_set()
-        ent.selection_range(0, "end")
-        ent.icursor("end")
-    except Exception:  # noqa: BLE001
-        pass
-    _modal(win, 420)
-    return getattr(win, "_result", None)
-
-
 def ask_yes_no(parent: tk.Misc, title: str, message: str,
                ok_text: str = "确定", destructive: bool = False,
                default_ok: bool = True) -> bool:

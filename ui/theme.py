@@ -60,10 +60,6 @@ def font_object(master: tk.Misc, font_spec):
     return tkfont.Font(root=master, font=font_spec)
 
 
-def text_width(text: str, font_spec, master: tk.Misc | None = None) -> int:
-    return font_object(master, font_spec).measure(text or "")
-
-
 def ellipsize_with(font, text: str, max_width: int) -> str:
     """按字体真实像素宽度做中间省略，保证不超出 max_width。"""
     s = text or ""
@@ -81,11 +77,6 @@ def ellipsize_with(font, text: str, max_width: int) -> str:
         else:
             hi = mid - 1
     return best
-
-
-def ellipsize(text: str, font_spec, max_width: int,
-              master: tk.Misc | None = None) -> str:
-    return ellipsize_with(font_object(master, font_spec), text, max_width)
 
 
 def enable_windows_dark_titlebar(hwnd: int) -> None:
@@ -107,26 +98,12 @@ def enable_windows_dark_titlebar(hwnd: int) -> None:
 
 
 def apply_dark(root: tk.Misc) -> dict[str, str]:
-    """把固定深色应用到顶层窗口与弹出菜单默认项，返回配色表。"""
+    """把固定深色应用到顶层窗口，返回配色表。"""
     c = DARK
     try:
         root.configure(bg=c["bg"])
     except tk.TclError:
         pass
-    for opt, val in (
-        ("background", c["field"]),
-        ("foreground", c["fg"]),
-        ("activeBackground", c["sel"]),
-        ("activeForeground", c["fg"]),
-        ("selectBackground", c["accent"]),
-        ("selectForeground", c["accent_fg"]),
-        ("borderWidth", "0"),
-        ("relief", "flat"),
-    ):
-        try:
-            root.option_add(f"*Menu.{opt}", val)
-        except tk.TclError:
-            pass
     return c
 
 
@@ -163,30 +140,3 @@ def entry(parent: tk.Misc, textvariable=None, *, width: int = 1,
     if state != "normal":
         ent.configure(state=state)
     return ent
-
-
-def option_menu(parent: tk.Misc, var: tk.StringVar, values,
-                command=None, *, bg: str = "panel", width: int = 16,
-                state: str = "normal") -> tk.OptionMenu:
-    """深色下拉菜单：菜单弹层与按钮本体都显式配色。"""
-    vals = list(values) or [""]
-    om = tk.OptionMenu(parent, var, *vals, command=command) if command else \
-        tk.OptionMenu(parent, var, *vals)
-    om.configure(
-        bg=DARK[bg], fg=DARK["fg"], activebackground=DARK["sel"],
-        activeforeground=DARK["fg"], disabledforeground=DARK["muted"],
-        relief="flat", bd=0, highlightthickness=1,
-        highlightbackground=DARK["border"], highlightcolor=DARK["accent"],
-        font=fonts()["body"], width=width, anchor="w", padx=8,
-        direction="below",
-    )
-    menu = om["menu"]
-    menu.configure(
-        tearoff=0, bg=DARK["field"], fg=DARK["fg"],
-        activebackground=DARK["accent"], activeforeground=DARK["accent_fg"],
-        disabledforeground=DARK["muted"], selectcolor=DARK["fg"],
-        bd=1, relief="flat", font=fonts()["body"],
-    )
-    if state != "normal":
-        om.configure(state=state)
-    return om
