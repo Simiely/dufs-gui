@@ -252,6 +252,16 @@ class DarkThemeContractTest(unittest.TestCase):
         self.assertEqual(str(row["addr_label"].cget("bg")), DARK["panel"])
         self.assertEqual(str(row["cb"].cget("bg")), DARK["panel"])
         self.assertEqual(listing._on_wheel(mock.Mock(delta=-120)), "break")
+        with mock.patch.object(listing.canvas, "yview_scroll") as scrolled:
+            listing._key_up()
+            scrolled.assert_called_with(-1, "units")
+            listing._key_down()
+            scrolled.assert_called_with(1, "units")
+        with mock.patch.object(listing._rows[2]["cb"],
+                               "focus_set") as focus:
+            listing._click_row(2)
+            focus.assert_called_once_with()
+        self.assertTrue(row["cb"].bind("<Button-1>"))
         win.destroy()
 
     def test_bind_window_refresh_add_remove_and_empty_roundtrip(self):
