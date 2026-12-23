@@ -1,0 +1,250 @@
+"""网卡勾选列表：主窗口的轻量选择模型 + 网卡弹窗里的可滚动列表。
+
+主窗口用 ``headless=True`` 只保存条目与勾选；弹窗里用方形勾选框逐行显示
+IP（主信息）与网卡名（弱化副文本），超出可视行数才出现深色滚动条。
+"""
+
+from __future__ import annotations
+
+import tkinter as tk
+from typing import Callable, Iterable
+
+from core.netif import NetIf
+
+from .theme import DARK, SPACE, fonts
+from .widgets import FlatCheckbutton, FlatScrollbar
+
+ROW_HEIGHT = 30
+COMPACT_ROW_HEIGHT = 32
+VISIBLE_ROWS = 3
+
+
+class BindCheckList(tk.Frame):
+    def __init__(self, master, on_change: Callable[[int], None] | None = None,
+                 *, compact: bool = False, visible_rows: int = VISIBLE_ROWS,
+                 text_budget: int = 0, headless: bool = False):
+        super().__init__(master, bg=DARK["panel"], bd=0, highlightthickness=0)
+        self._on_change = on_change
+        self._compact = compact
+        self._row_height = COMPACT_ROW_HEIGHT if compact else ROW_HEIGHT
+        self._visible_rows = max(1, int(visible_rows))
+        self._text_budget = max(0, int(text_budget))
+        self._headless = headless
+        self._enabled = True
+        self._state = "normal"
+        self.items: list[NetIf] = []
+        self._chosen: set[str] = set()
+        self._vars: list[tk.BooleanVar] = []
+        self._rows: list[dict] = []
+        if headless:
+            self.canvas = None
+            self.vsb = None
+            self.inner = None
+            self._window = None
+            return
+
+        height = self._row_height * self._visible_rows
+        self.canvas = tk.Canvas(self, bg=DARK["panel"], highlightthickness=0,
+                                borderwidth=0, width=120, height=height,
+                                takefocus=True)
+        self.vsb = FlatScrollbar(self, orient="vertical",
+                                 command=self.canvas.yview,
+                                 thickness=10, trough=DARK["panel"])
+        self.canvas.configure(yscrollcommand=self.vsb.set)
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        self.vsb.grid(row=0, column=1, sticky="ns", padx=(SPACE["xs"], 0))
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(0, weight=1)
+
+        self.inner = tk.Frame(self.canvas, bg=DARK["panel"])
+        self._window = self.canvas.create_window((0, 0), window=self.inner,
+                                                 anchor="nw")
+        self.inner.bind("<Configure>", self._sync_scrollregion)
+        self.canvas.bind("<Configure>", self._sync_width)
+        self.canvas.bind("<MouseWheel>", self._on_wheel)
+
+    # ---------- 状态接口 ----------
+    def cget(self, key):
+        if key == "state":
+            return self._state
+        return super().cget(key)
+
+    def set_items(self, items: Iterable[NetIf],
+                  selected: Iterable[str] = ()) -> None:
+        self._destroy_rows()
+        self.items = list(items)
+        self._chosen = self._clean(selected)
+        if not self._headless:
+            for index, item in enumerate(self.items):
+                self._make_row(index, item)
+            self._sync_scrollregion()
+            self._sync_width(None)
+            scrollable = len(self.items) > self._visible_rows
+            try:
+                if scrollable:
+                    self.vsb.grid()
+                else:
+                    self.vsb.grid_remove()
+            except Exception:  # noqa: BLE001
+                pass
+        self._notify()
+
+    def relayout(self, items: Iterable[NetIf], selected: Iterable[str] = (),
+                 *, visible_rows: int | None = None,
+                 text_budget: int | None = None) -> None:
+        if visible_rows is not None:
+            self._visible_rows = max(1, int(visible_rows))
+        if text_budget is not None:
+            self._text_budget = max(0, int(text_budget))
+        self.set_items(items, selected)
+        if self._headless:
+            return
+        try:
+            self.canvas.configure(height=self._row_height * self._visible_rows)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def selected(self) -> list[str]:
+        out: list[str] = []
+        for index, item in enumerate(self.items):
+            if not item.bindable or not item.address:
+                continue
+            if self._headless:
+                picked = item.address in self._chosen
+            else:
+                picked = bool(self._vars[index].get())
+            if picked:
+                out.append(item.address)
+        return out
+
+    def set_selection(self, addresses: Iterable[str]) -> None:
+        self._chosen = self._clean(addresses)
+        if not self._headless:
+            for item, var in zip(self.items, self._vars):
+                var.set(bool(item.bindable and item.address in self._chosen))
+        self._notify()
+
+    def select_defaults(self) -> None:
+        from core.netif import default_binds
+
+        self.set_selection(default_binds(self.items))
+
+    def set_enabled(self, enabled: bool) -> None:
+        self._enabled = bool(enabled)
+        self._state = "normal" if enabled else "disabled"
+        if self._headless:
+            return
+        try:
+            self.canvas.configure(cursor="hand2" if enabled else "arrow")
+        except Exception:  # noqa: BLE001
+            pass
+        for row in self._rows:
+            try:
+                row["cb"].configure(
+                    state="normal" if enabled and row["item"].bindable
+                    else "disabled")
+            except Exception:  # noqa: BLE001
+                pass
+
+    # ---------- 内部 ----------
+    def _clean(self, addresses: Iterable[str]) -> set[str]:
+        chosen = {str(a).strip() for a in addresses if str(a).strip()}
+        wildcard = [it.address for it in self.items
+                    if it.is_wildcard and it.address in chosen]
+        if wildcard:
+            return {wildcard[0]}
+        return chosen
+
+    def _notify(self) -> None:
+        if self._on_change is not None:
+            try:
+                self._on_change(len(self.selected()))
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _destroy_rows(self) -> None:
+        for row in self._rows:
+            try:
+                row["row"].destroy()
+            except Exception:  # noqa: BLE001
+                pass
+        self._rows.clear()
+        self._vars.clear()
+
+    def _make_row(self, index: int, item: NetIf) -> dict:
+        c = DARK
+        f = fonts()
+        row = tk.Frame(self.inner, bg=c["panel"], height=self._row_height)
+        row.pack(fill="x")
+        row.pack_propagate(False)
+        var = tk.BooleanVar(master=self, value=bool(
+            item.bindable and item.address in self._chosen))
+        self._vars.append(var)
+        cb = FlatCheckbutton(row, variable=var, bg="panel",
+                             command=lambda i=index: self._on_check(i))
+        cb.pack(side="left", padx=(SPACE["sm"], SPACE["xs"]))
+        color = c["fg"] if item.bindable else c["muted"]
+        addr = tk.Label(row, text=item.address or "", bg=c["panel"], fg=color,
+                        font=f["mono"], bd=0, anchor="w")
+        addr.pack(side="left")
+        name = tk.Label(row, text=item.name or "", bg=c["panel"], fg=c["muted"],
+                        font=f["caption"], bd=0, anchor="w")
+        name.pack(side="left", padx=(SPACE["sm"], 0))
+        for widget in (row, addr, name):
+            widget.bind("<Button-1>", lambda _e, i=index: self._click_row(i))
+        if not item.bindable or not self._enabled:
+            cb.configure(state="disabled")
+        return {"row": row, "cb": cb, "item": item}
+
+    def _sync_scrollregion(self, _event=None) -> None:
+        try:
+            self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _sync_width(self, event=None) -> None:
+        try:
+            width = event.width if event is not None else self.canvas.winfo_width()
+            if width > 1:
+                self.canvas.itemconfigure(self._window, width=width)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _on_wheel(self, event) -> None:
+        try:
+            self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _click_row(self, index: int) -> None:
+        if not self._enabled or not (0 <= index < len(self.items)):
+            return
+        item = self.items[index]
+        if not item.bindable:
+            return
+        self._vars[index].set(not self._vars[index].get())
+        self._after_toggle(index)
+
+    def _on_check(self, index: int) -> None:
+        if not self._enabled or not (0 <= index < len(self.items)):
+            return
+        self._after_toggle(index)
+
+    def _after_toggle(self, index: int) -> None:
+        if self._vars[index].get():
+            item = self.items[index]
+            if item.address not in self._chosen:
+                self._chosen.add(item.address)
+            if item.is_wildcard:
+                for i, other in enumerate(self.items):
+                    if i != index:
+                        self._vars[i].set(False)
+                        self._chosen.discard(other.address)
+            else:
+                for i, other in enumerate(self.items):
+                    if other.is_wildcard:
+                        self._vars[i].set(False)
+                        self._chosen.discard(other.address)
+        else:
+            self._chosen.discard(self.items[index].address)
+        self._notify()
