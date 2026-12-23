@@ -9,72 +9,44 @@ owner: "@simiely"
 topics: [development]
 source_type: doc
 source: CHANGELOG.md
-last_reviewed: 2026-11-30
+last_reviewed: 2026-12-23
 related: []
 ---
 
 # 能力清单（C-ID）
 
 > 走查素材（scenarios.md）只能引用本清单里的能力；素材里出现清单外功能 = 素材错误。
-> 盘点基线：v1.7.0（`da39894`）。每条注明真源位置，走查时按位置读代码验证。
+> 本版按 v1.8.4 固定深色经典 tk 重构后的代码实盘；已删除的圆角卡片、二维码、ttk 主题不再列为能力。
 
-## 站点配置
-
-| C-ID | 能力 | 真源 |
-|---|---|---|
-| C-01 | 共享目录：选择 / 手输 / 「打开目录」（目录与单文件两种行为） | `app.py::_browse_dir/_open_share_dir`、`normalize_share_path` |
-| C-02 | 端口：输入校验（1-65535）、「检测」占用并推荐空闲端口 | `ui/form.py::port_from_form`、`app.py::_check_port`、`core/netutil.py` |
-| C-03 | URL 前缀：规范成 `/xxx`，空值用 `/` | `core/netutil.py::normalize_prefix` |
-| C-04 | 网页端能力开关：上传/删除/搜索/打包/符号链接/CORS/美化界面 | `core/config.py::to_args`、`ui/advanced.py` |
-| C-05 | 隐藏规则 / 渲染模式（自动列表 / index / try-index / SPA） | `core/config.py::RENDER_MODES` |
-| C-06 | HTTPS：证书 + 私钥成对才启用 | `core/config.py::use_https/validate` |
-| C-07 | 访问口令：`user:pass@/:rw`，留空即匿名；日志与命令脱敏 | `core/config.py::to_args/redacted_args`、`core/launch.py` |
-| C-08 | 保存日志到文件（`--log-file`） | `core/config.py`、`app.py::_on_savelog_change` |
-| C-09 | 配置方案：多套保存 / 切换 / 删除 | `app.py::_save_profile/_switch_profile/_delete_profile` |
-
-## 网卡与地址
-
-| C-ID | 能力 | 真源 |
-|---|---|---|
-| C-10 | 网卡枚举（GetAdaptersAddresses）+ 排序（物理>虚拟>IPv6>不可用>通配>回环） | `core/netif.py::list_interfaces/sort_interfaces` |
-| C-11 | 网卡多选弹窗：紧凑模式、≤20 行全显、超限滚动、键盘操作 | `ui/dialog.py::build_bind_window`、`ui/bindlist.py` |
-| C-12 | 通配地址（0.0.0.0）与具体地址互斥 | `ui/bindlist.py::_normalize/set_selection` |
-| C-13 | 网卡列表手动刷新（打开弹窗即枚举 + 按钮），保留仍存在的勾选、剔除消失地址 | `ui/dialog.py::refresh`、`app.py::_open_binds` |
-| C-14 | 保存过的地址失效时回退默认并提示 | `core/netif.py::apply_saved`、`app.py::_apply_saved_binds` |
-
-## 服务生命周期
-
-| C-ID | 能力 | 真源 |
-|---|---|---|
-| C-15 | 开启共享：主线程预检 → 后台线程逐地址拉起 → 队列回传收口（界面不冻结） | `app.py::_start/_begin_starting/_start_worker/_on_start_done` |
-| C-16 | 多地址 = 每地址一个 dufs 进程，共用端口与目录，同一 Job Object | `core/instances.py`、`core/server.py::_WinJob` |
-| C-17 | 单地址端口被占只跳过该地址，其余照常；失败有明细 | `core/instances.py::start`、`summarize_start_results` |
-| C-18 | 皮肤导致启动失败时按地址降级重试（不写盘） | `core/instances.py::_retry_without_skin`、`core/launch.py::fallback_args` |
-| C-19 | 启动中锁定配置与启停按钮，状态行显示「启动中…」 | `app.py::_begin_starting` |
-| C-20 | 停止共享：终止进程、关 Job、状态归「已停止」 | `core/instances.py::stop`、`app.py::_stop` |
-| C-21 | 健康检查：2s HEAD，连续 3 次失败判「无响应」，恢复即回「运行中」 | `core/health.py`、`app.py::_on_health` |
-| C-22 | 进程意外退出：状态机区分 启动中/失败/已退出，全部退出时收口 | `app.py::_on_instance_exit`、`core/server.py::_pump` |
-| C-23 | 关窗确认：运行中 / 启动中两种文案；退出时停进程并保存配置 | `app.py::on_close` |
-| C-24 | dufs 定位：环境变量 > 内置 > 落盘副本 > PATH > 内嵌；版本缓存 | `core/dufsbin.py::find_dufs/ensure_dufs/version` |
-
-## 界面与网页
-
-| C-ID | 能力 | 真源 |
-|---|---|---|
-| C-25 | 运行日志：实时追加、2000 行上限批量裁剪、底部跟随、清空 / 导出 | `app.py::_log/_clear_log/_export_log` |
-| C-26 | 地址列表：网址优先 + 网卡弱化注释；每行右侧「打开 / 复制 / 二维码」，点空白也复制，超容量提示「还有 N 个」；端口编辑中不生成预览地址，空态说明原因 | `ui/addrlist.py`、`app.py::_address_rows/_addr_empty_hint` |
-| C-27 | 二维码：按行打开（默认该行地址）、多地址切换、复制链接 / 保存 PNG | `ui/dialog.py::build_qr_window`、`app.py::_open_qr_for` |
-| C-28 | 复制地址：按行复制该地址（运行中/预览都用该行 URL） | `app.py::_copy_one_url` |
-| C-29 | 高级设置弹窗：分组卡片 + 滚动，运行中提示「停止后生效」 | `ui/advanced.py` |
-| C-30 | 网页覆盖：汉化 + 去彩条 + 标题/favicon 注入 + 缓存版本号，失败逐项降级 | `core/webtweak.py::prepare_overlay` |
-| C-31 | 崩溃兜底：excepthook / 线程异常 / Tk 回调异常落盘 crash.log（1 MiB 轮转为 `.1`，只留一份） | `core/crashlog.py`、`app.py::report_callback_exception` |
-| C-32 | 配置持久化：schema 版本化（v1→v2）、坏配置备份、原子写、recent_paths 迁出备份 | `core/config.py::load_config/save_config` |
-| C-33 | 启动计时埋点（DUFS_GUI_TIMING_FILE 才开启） | `core/timing.py` |
-
-## 已知硬限制（不作为缺陷）
-
-- 单实例只服务一个共享根路径（dufs 限制）。
-- 口令明文存于本地配置；HTTP 下明文过网（文档已声明）。
-- 运行中配置锁定：改任何配置（含网卡刷新）都必须先停止共享。
-- 网页皮肤与 dufs v0.47.0 绑定，升级需重新 fetch。
-- 打包产物（onefile / 外壳）行为不在源码走查范围内（见 docs/打包与供应链.md）。
+| C-ID | 能力 | 事实来源 | 关键约束 |
+|---|---|---|---|
+| C-01 | 单实例互斥与启动兜底 | `main.py`、`core/single_instance.py`、`core/crashlog.py` | 第二实例直接退出；未捕获回调异常写崩溃报告 |
+| C-02 | 共享目录选择与打开 | `app.py`、`ui/layout.py` | 输入框/浏览按钮/打开目录；路径为空校验拦截 |
+| C-03 | 网卡枚举与主窗口选择模型 | `core/netif.py`、`ui/bindlist.py`、`app.py` | 默认回环或首个可绑定；主窗口用 headless 模型 |
+| C-04 | 网卡勾选弹窗 | `ui/dialogs.py`、`ui/bindlist.py` | 打开即刷新；新增/移除计数；空态不可确定；>20 行或超高才滚动；长文本按实测字体省略并悬停提示 |
+| C-05 | 通配地址互斥 | `ui/bindlist.py` | 选 0.0.0.0 清其他，选其他清 0.0.0.0 |
+| C-06 | 端口校验与空闲检测 | `core/config.py`、`app.py` | 1–65535；检测端口占用并建议可用端口 |
+| C-07 | 地址预览与行内动作 | `ui/addrlist.py`、`app.py` | 最多显示 3 行 + 溢出提示；打开/复制；未运行打开只提示 |
+| C-08 | 配置读写、迁移与坏文件备份 | `core/config.py` | 默认值/旧版迁移/过高版本拒绝；坏 JSON 备份后回默认 |
+| C-09 | 配置方案 | `app.py`、`core/config.py`、`ui/layout.py` | 读取/保存/切换/删除；切换即存旧方案；删除当前清空 current |
+| C-10 | 高级设置弹窗骨架 | `ui/advanced.py` | 16px 外边距、卡片分组、可滚动、固定深色、统一关闭清理 |
+| C-11 | 网页外观（标题 / 图标） | `app.py`、`ui/advanced.py` | 标题最长 48 字符；只改网页标签不改窗口标题；图标限 .ico/留空默认 |
+| C-12 | 网页能力与渲染 | `core/config.py`、`ui/advanced.py` | 上传/删除/搜索/打包/符号链接/CORS/美化界面；隐藏规则；渲染模式 |
+| C-13 | 运行日志落盘 | `app.py`、`ui/advanced.py`、`core/service.py` | 可选保存文件与路径；留空用默认路径 |
+| C-14 | HTTPS 与访问口令 | `core/config.py`、`ui/advanced.py` | 证书/私钥同时有效才启用 HTTPS；口令参数日志脱敏 |
+| C-15 | 网页皮肤与 dufs 程序 | `app.py`、`core/dufsbin.py`、`core/webtweak.py`、`core/service.py`、`core/launch.py` | 校验 assets 与文件校验和；dufs 路径选择同步/异步接管 |
+| C-16 | 启动前纯校验与提交 | `core/config.py`、`app.py` | UI 线程只做内存校验与提交命令，不做网络/磁盘重活 |
+| C-17 | 启停状态机与协作取消 | `core/service.py`、`app.py` | 启动/停止/重试可协作取消；单调时钟截止；UI 展示 pending |
+| C-18 | 多地址并行启动与健康检查 | `core/service.py`、`core/launch.py` | 多地址并行、逐地址状态、部分失败降级/失败详情 |
+| C-19 | 服务状态卡与失败详情 | `ui/layout.py`、`app.py`、`core/service.py` | 状态灯/文字/失败摘要；详情 3–6 行可展开收起 |
+| C-20 | 运行日志区 | `ui/layout.py`、`app.py` | 批处理追加、最多 2000 行、向上翻不强制滚底、复制/清空/导出 |
+| C-21 | 关闭与收尾 | `app.py`、`core/service.py` | 运行中确认；优雅关闭服务并落盘；销毁取消 Tk 回调 |
+| C-22 | 固定深色主题与自绘控件 | `ui/theme.py`、`ui/widgets.py` | 禁止 ttk/系统 messagebox；FlatButton/Checkbutton/Scrollbar 全深色 |
+| C-23 | 自绘深色对话框 | `ui/dialogs.py` | 输入/确认/提示/警告/错误；Esc 取消/Return 确认；主按钮加粗 |
+| C-24 | 主界面 1:1 布局 | `ui/layout.py` | 960×720、两栏 5:6、六卡片、内边距与旧版一致；路径卡窄宽自适应文案 |
+| C-25 | 口令脱敏与本地边界 | `core/config.py`、`core/service.py` | 命令行日志隐藏口令；默认仅本机回环预览 |
+| C-26 | 服务层故障隔离与终态 | `core/service.py` | 单工作线程所有权；事件级/外层异常隔离；致命错误进入明确终态 |
+| C-27 | 真实进程测试与打包自检 | `tests/test_real_dufs.py`、`DufsGui.spec`、`tools/gui_selftest.py` | 真实 dufs 启停/健康；exe `--selftest` 验证内置资源 |
+| C-28 | 保存/导出/资源错误提示 | `app.py`、`ui/dialogs.py` | 保存失败、导出失败、目录缺失、皮肤/图标无效等给出可读提示 |
+| C-29 | 界面事件泵异常隔离与自续订 | `app.py` | 控制/日志双通道；单条事件或刷新异常写日志与崩溃报告，轮询必续订 |
+| C-30 | 弹窗与窗口生命周期清理 | `ui/advanced.py`、`app.py`、`ui/dialogs.py` | 关闭按钮走统一清理，移除配置控件引用，取消 after/after_idle 回调 |

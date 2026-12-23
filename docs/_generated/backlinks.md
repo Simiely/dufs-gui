@@ -26,6 +26,7 @@ related: []
 | `docs.usage` | [子进程继承 bootloader 的 DLL 搜索路径，外部 dufs.exe 起不来](../问题记录/问题：子进程继承DLL搜索路径导致dufs无法启动.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：子进程继承DLL搜索路径导致dufs无法启动.md` |
 | `docs.usage` | [销毁子控件后父 Frame 的请求高度不会缩回](../问题记录/问题：销毁子控件后父容器请求高度不缩回.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：销毁子控件后父容器请求高度不缩回.md` |
 | `docs.usage` | [崩溃日志只增不减写满磁盘](../问题记录/问题：崩溃日志只增不减写满磁盘.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：崩溃日志只增不减写满磁盘.md` |
+| `docs.usage` | [弹窗「关闭」按钮绕过统一清理会让引用残留、_render 访问已销毁控件](../问题记录/问题：弹窗关闭按钮绕过统一清理导致引用泄漏.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：弹窗关闭按钮绕过统一清理导致引用泄漏.md` |
 | `docs.usage` | [弹窗写死尺寸，新增控件后底部被裁掉](../问题记录/问题：弹窗内容超出固定尺寸被裁切.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：弹窗内容超出固定尺寸被裁切.md` |
 | `docs.usage` | [启动线程未收口时，退出事件提前放出配置控件](../问题记录/问题：启动未收口时退出事件提前放出配置控件.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：启动未收口时退出事件提前放出配置控件.md` |
 | `docs.usage` | [停止后迟到的异步结果覆盖状态](../问题记录/问题：停止后迟到的异步结果覆盖状态.md) | applies-to（反向：has-pitfall；来自 applies_to 字段） | `docs/问题记录/问题：停止后迟到的异步结果覆盖状态.md` |
@@ -43,5 +44,6 @@ related: []
 | `pitfall.exit-event-during-start` | [队列轮询里的一个异常会让界面永久停摆](../问题记录/问题：队列轮询里的异常让界面永久停摆.md) | see-also | `docs/问题记录/问题：队列轮询里的异常让界面永久停摆.md` |
 | `pitfall.exit-event-during-start` | [端口被占也去「去皮肤重试」，把别人的监听当成启动成功](../问题记录/问题：端口被占时去皮肤重试把别人的监听当成启动成功.md) | see-also | `docs/问题记录/问题：端口被占时去皮肤重试把别人的监听当成启动成功.md` |
 | `pitfall.log-queue-overflow` | [崩溃日志只增不减写满磁盘](../问题记录/问题：崩溃日志只增不减写满磁盘.md) | see-also | `docs/问题记录/问题：崩溃日志只增不减写满磁盘.md` |
+| `pitfall.queue-heartbeat-stops-on-error` | [弹窗「关闭」按钮绕过统一清理会让引用残留、_render 访问已销毁控件](../问题记录/问题：弹窗关闭按钮绕过统一清理导致引用泄漏.md) | see-also | `docs/问题记录/问题：弹窗关闭按钮绕过统一清理导致引用泄漏.md` |
 | `pitfall.queue-heartbeat-stops-on-error` | [退出时配置写失败会把程序卡在打开状态](../问题记录/问题：退出时配置写失败把程序卡在打开状态.md) | see-also | `docs/问题记录/问题：退出时配置写失败把程序卡在打开状态.md` |
 | `pitfall.retry-on-occupied-port` | [端口还在编辑就生成了访问地址](../问题记录/问题：端口还在编辑就生成了访问地址.md) | see-also | `docs/问题记录/问题：端口还在编辑就生成了访问地址.md` |

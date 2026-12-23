@@ -3,6 +3,25 @@
 本项目版本格式：`主版本.次版本.修订`，按版本倒序分节。
 版本号唯一定义在 [`core/__init__.py`](core/__init__.py) 的 `APP_VERSION`，界面标题与打包产物名均从它派生，不要在多处改。
 
+## [1.8.5] - 2026-12-23
+
+界面回归旧版平面深色经典 tk（960×720 两栏 5:6 六卡片），并按 scenario-walkthrough v3 完成全量走查与修复：
+
+- **界面重构**：`ui/` 拆为 theme / widgets / layout / advanced / dialogs / bindlist / addrlist / winpos；
+  移除 ttk、系统 messagebox、圆角图片、二维码与 `core/theme.py`，`core/` 零 Tk 依赖；
+  主窗启动 65.03ms（old 152.01ms）、控件构建 14ms（old 75ms）。
+- **W-01 事件泵停摆回归（🔴）**：`_drain_queues` 恢复单事件/渲染隔离与 `finally` 自续订，
+  异常写日志 + crashlog 后轮询继续；补回归测试，坑库标记 v1.8.4 回归。
+- **W-02/W-03/W-04 高级弹窗**：底部关闭按钮统一走 `on_close` 清理引用；恢复 16px 内外边距；
+  运行中/致命态打开时禁用 8 个复选框，与主表单锁定一致。
+- **W-05/W-06 网卡弹窗**：宽度与省略改按真实字体测量（`font_object/text_width/ellipsize_with`），
+  超长名称省略 + 悬停 `_RowTip` 显示完整值；修复可视化列表 `_rows` 未登记导致刷新残留旧行。
+- **W-07 方案删除**：删除当前方案时清空 `current`，删除非当前保留原选中。
+- **W-08 文档纠偏**：重写走查 `capabilities.md`（30 项能力）/ `scenarios.md`（28 条链）/ `report.md`；
+  修正使用指南、知识总结、经验总结与 AGENTS 模板中二维码/圆角/ttk/旧模块等过期表述；新增弹窗清理坑记录。
+- 验证：289 项测试通过（skipped=1），pyflakes 0，隐藏 Tk 连续 15 次开关/10 次刷新无泄漏，
+  `DufsGui-v1.8.5.exe --selftest` 通过；真实窗口像素观感待用户自测。
+
 ## [Unreleased] - 2026-12-03
 
 工具链与文档整理，不改运行时代码，不升版本：

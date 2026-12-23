@@ -1,6 +1,6 @@
 # AGENTS.md · dufs-gui 项目规则
 
-> 📌 **文档基线**：2026-12-03（`bf74b90`）—— 升级 repo-kit 2.10.0 / spec 3.0.0，补充知识总结与经验总结
+> 📌 **文档基线**：2026-12-23 —— 平面深色经典 tk 重构 + 场景走查 v1.8.4 修复与文档纠偏
 > 更新文档/代码后请更新此行（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 >
 > 本文件由 `tools/repo-kit/generate.py` 从 [`schema/agents.template.md`](schema/agents.template.md)
@@ -11,7 +11,7 @@
 
 ## 技术栈
 
-- Python **3.9+**（打包推荐官方 CPython **3.12.x**；本机验证 **3.14.6**），仅标准库：tkinter / ttk
+- Python **3.9+**（打包推荐官方 CPython **3.12.x**；本机验证 **3.14.6**），仅标准库：tkinter（经典 tk 控件，不使用 ttk）
 - 打包：PyInstaller **6.22.3**（钉在 `requirements.txt`，不要自动升级）
 - 被封装对象：**dufs**（Rust 单文件服务器，以子进程方式拉起），版本固定 `v0.47.0`
 - 网卡枚举：ctypes 调 Windows `GetAdaptersAddresses`，零第三方依赖，不解析本地化 `ipconfig`
@@ -29,16 +29,20 @@
 4. **Windows 上必须清理子进程的 DLL 搜索路径**。bootloader 的 `SetDllDirectoryW` 会被子进程继承；
    `Popen` 前调 `SetDllDirectoryW(None)` 并从 PATH 剔除 `_MEIPASS`。
    → [详情](docs/问题记录/问题：子进程继承DLL搜索路径导致dufs无法启动.md)
-5. **`ttk.Combobox` 的下拉列表是原生 `tk.Listbox`**。`ttk.Style` 无效，只能 option database，
-   且大小写敏感（`selectBackground` 的 B 必须大写）。→ [详情](docs/问题记录/问题：ttk下拉列表与复选框在深色下不可见.md)
-6. **勾选框不要再用 `element_create` 替换 indicator**。`core/theme.py` 的 `_install_check_indicator`
-   已无调用点，现行实现是 `ThemedCheckbutton`（`tk.Checkbutton` + `indicatoron=False` + 自绘 16×16 图片）；
-   自绘图片必须长期持有引用，否则被 GC 后变空白。
+5. **主界面固定用经典 tk + 自绘平面控件，不要引入 ttk / 系统 messagebox**。主题与控件在
+   `ui/theme.py`（`DARK/SPACE/fonts()`）与 `ui/widgets.py`（`FlatButton/FlatCheckbutton/FlatScrollbar`）；
+   `OptionMenu` 菜单需显式 `selectcolor=DARK["fg"]`，自绘 PhotoImage 必须长期持有引用。→ 历史坑：
+   [ttk 深色问题](docs/问题记录/问题：ttk下拉列表与复选框在深色下不可见.md)（该实现已废弃）。
+6. **模态弹窗只能有一个关闭清理入口，动态行控件创建即登记**。底部按钮与标题栏协议都走 `on_close`，
+   否则 `adv_win` 残留、`config_widgets` 每次开关 +8；网卡列表 `set_items()` 必须把行字典 append 到
+   `_rows`，否则刷新不销毁旧行。→ [详情](docs/问题记录/问题：弹窗关闭按钮绕过统一清理导致引用泄漏.md)
 7. **网页皮肤必须用官方 assets，不要自造前端**。手写 html/js 等于猜 dufs 内部契约，结果是全功能失效且不报错。
    升级 dufs 后跑 `python tools/fetch_skin.py <版本>`。
-8. **`ttk.Label` 不要写死 `wraplength`**。窗口宽度与可用宽度不一致时换行错乱；改为 `<Configure>` 按真实宽度自适应。
+8. **长文本宽度按真实字体测量，不要按字符数估算**。`ui/theme.py` 的 `font_object/text_width/ellipsize_with`
+   用于网卡弹窗标题与行省略；超长名称省略后悬停 `_RowTip` 显示完整值。
 9. **网卡多选不要改回下拉单选**。UI 定稿是「查看网卡」模态弹窗（`ui/bindlist.py` 紧凑模式），
-   ≤20 行一次显示、超出滚动，方向键/空格/Tab 可操作。
+   ≤20 行一次显示、超出滚动，方向键/空格/Tab 可操作；刷新保留仍存在勾选并显示新增/移除计数。
+   事件泵轮询必须 `finally` 自续订、单事件异常隔离（见 [队列轮询异常坑](docs/问题记录/问题：队列轮询里的异常让界面永久停摆.md)）。
 10. **不要把多地址改回单进程 `-b a,b`**。任一地址端口被占会让整进程失败；现方案是每地址一个进程 +
     同一 Job Object，实现单地址失败隔离。
 11. **网卡排序只改 `core/netif.py`**。顺序：物理 IPv4（有线优先、私有网段优先）→ 其他 IPv4 →
@@ -47,15 +51,16 @@
     启动时复制到 `%APPDATA%\DufsGui\webui` 再注入（`core/webtweak.py`）。GUI 窗口标题固定「Dufs GUI」。
 13. **网页顶栏是满宽 sticky bar，不要加 `max-width`**。要与 `.main` 的 1280px 容器共用左边线，
     只能改 `.head` 的左右 padding；≤640px 必须显式补 12px。
-14. **主窗默认尺寸 = `minsize` 960×720**，不要改回 1040×780；先 `minsize` 后 `geometry`。
-    改小前先量底线：最下缘「高级设置」695px、最右缘二维码按钮 927px。
+14. **主窗默认尺寸 = `minsize` 960×720**，两栏 5:6、六卡片，先 `minsize` 后 `geometry`。
+    高级弹窗保持 16px 内外边距与固定底栏；界面已移除二维码与圆角卡片，不要在文档/素材中复活。
 
 ## 约定
 
 - UI 文案、代码注释、docstring 一律中文
-- 界面**固定深色**（`core/theme.py`），不新增浅色分支或主题开关；原生控件必须显式配色
-- 视觉按 macOS 深色 token（`DARK` / `SPACE` / `RADIUS` / `fonts()`）：8pt 栅格、控件高约 32px；
-  **不引入第三方 UI 库，不用 emoji 当图标**
+- 界面**固定深色**（`ui/theme.py`），不新增浅色分支或主题开关；原生 tk 控件必须显式配色
+- 视觉按 `DARK` / `SPACE` / `fonts()` token：8pt 栅格、控件高约 32px、平面 1px 描边；
+  **`core/` 保持零 Tk 依赖；UI 线程零文件 I/O、零网络查询、零长阻塞**
+- **不引入第三方 UI 库，不用 emoji 当图标**
 - 无口令共享是**合法路径且完全静默**：不弹窗、不写状态栏、不打警告；只在文档里说明
 - 除 PyInstaller 外**不引入第三方运行时依赖**
 - `bin/dufs.exe` 不入库，用 `tools/fetch_dufs.py` 获取
@@ -91,8 +96,8 @@ pwsh tools/update-repo-kit.ps1 -Check
 
 ## 当前规模
 
-- 页面：27（critical=0）
-- 按 type：explanation=23, how-to=2, reference=2
+- 页面：28（critical=0）
+- 按 type：explanation=24, how-to=2, reference=2
 - 词表版本：2.10.0
 
 ## 边界

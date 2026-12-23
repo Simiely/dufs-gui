@@ -45,7 +45,7 @@ related: []
 | [2026-11-16 文档审计：按单项目规范 2.1.1 迁移与 8 处内容纠偏](../audits/2026-11-16-dufs-gui.md) | archived | @simiely | normal | `CHANGELOG.md` |
 | [第 6 批改造报告：网页标题、站点图标、圆角与版本号](../round-report.md) | archived | @simiely | normal | `CHANGELOG.md` |
 | [启动实测：单文件外壳 + onedir 落地缓存的取舍依据](../startup-benchmark-20261104.md) | archived | @simiely | normal | `CHANGELOG.md` |
-| [场景走查报告（v1.7.1，第 1–2 轮）](../walkthrough/report.md) | active | @simiely | normal | `CHANGELOG.md` |
+| [场景走查报告（v1.8.4，第 1–2 轮）](../walkthrough/report.md) | active | @simiely | normal | `CHANGELOG.md` |
 | [场景走查 · 能力清单（走查基线）](../walkthrough/capabilities.md) | active | @simiely | normal | `CHANGELOG.md` |
 | [场景走查 · 素材剧本与覆盖矩阵](../walkthrough/scenarios.md) | active | @simiely | normal | `CHANGELOG.md` |
 
@@ -64,6 +64,7 @@ related: []
 | [日志队列无界，高频请求下内存无界增长](../问题记录/问题：日志队列无界导致内存增长.md) | low | 长时间共享 + 大量请求（或界面被模态弹窗挡住）时内存持续上涨；恢复后日志区一次性灌入巨量旧行。 | `docs.usage` | resolved |
 | [中文 .bat 存成 UTF-8 会被 cmd 逐行当命令执行](../问题记录/问题：UTF-8编码的中文bat被cmd当成命令执行.md) | medium | 双击后满屏「'鍗充娇涓€闂' 不是内部或外部命令」，脚本不执行，后续步骤全部跳过。 | `docs.usage` | resolved |
 | [销毁子控件后父 Frame 的请求高度不会缩回](../问题记录/问题：销毁子控件后父容器请求高度不缩回.md) | medium | 停止共享或失败消除后，「服务状态」卡片仍保持十几行的高个子，里面空着；运行日志被压在下方回不来。 | `docs.usage` | resolved |
+| [弹窗「关闭」按钮绕过统一清理会让引用残留、_render 访问已销毁控件](../问题记录/问题：弹窗关闭按钮绕过统一清理导致引用泄漏.md) | medium | 反复打开/关闭高级设置后，adv_win 仍非空；config_widgets 每轮增长 8 个已销毁复选控件；运行状态刷新时 _set_config_enabled 操作死控件或内存缓慢增长。 | `docs.usage` | resolved |
 | [停止后迟到的异步结果覆盖状态](../问题记录/问题：停止后迟到的异步结果覆盖状态.md) | medium | 启动中点了停止，地址状态一度变成「已停止」，等待线程返回后又跳成「失败（进程未启动）」，汇总显示「全部启动失败」。 | `docs.usage` | resolved |
 | [端口还在编辑就生成了访问地址](../问题记录/问题：端口还在编辑就生成了访问地址.md) | medium | 把端口框里的数字删掉，或敲成 abc/70000，上方地址预览依旧显示 http://192.168.1.5:5000/；复制出来、生成二维码都是这个端口，而实际启动时会被校验拦下。 | `docs.usage` | resolved |
 | [退出时配置写失败会把程序卡在打开状态](../问题记录/问题：退出时配置写失败把程序卡在打开状态.md) | medium | 点关闭（或在提示里点了「退出」）后窗口不消失，日志有时多一条崩溃信息；只能从任务管理器结束进程。 | `docs.usage` | resolved |
@@ -85,6 +86,7 @@ related: []
 | `pitfall.child-inherits-dll-path` | [子进程继承 bootloader 的 DLL 搜索路径，外部 dufs.exe 起不来](../问题记录/问题：子进程继承DLL搜索路径导致dufs无法启动.md) | explanation | pitfall | resolved |
 | `pitfall.container-keeps-requested-height` | [销毁子控件后父 Frame 的请求高度不会缩回](../问题记录/问题：销毁子控件后父容器请求高度不缩回.md) | explanation | pitfall | resolved |
 | `pitfall.crashlog-grows-forever` | [崩溃日志只增不减写满磁盘](../问题记录/问题：崩溃日志只增不减写满磁盘.md) | explanation | pitfall | resolved |
+| `pitfall.dialog-close-bypasses-cleanup` | [弹窗「关闭」按钮绕过统一清理会让引用残留、_render 访问已销毁控件](../问题记录/问题：弹窗关闭按钮绕过统一清理导致引用泄漏.md) | explanation | pitfall | resolved |
 | `pitfall.dialog-fixed-size` | [弹窗写死尺寸，新增控件后底部被裁掉](../问题记录/问题：弹窗内容超出固定尺寸被裁切.md) | explanation | pitfall | resolved |
 | `pitfall.exit-event-during-start` | [启动线程未收口时，退出事件提前放出配置控件](../问题记录/问题：启动未收口时退出事件提前放出配置控件.md) | explanation | pitfall | resolved |
 | `pitfall.late-async-result-overwrites-stop` | [停止后迟到的异步结果覆盖状态](../问题记录/问题：停止后迟到的异步结果覆盖状态.md) | explanation | pitfall | resolved |
@@ -98,6 +100,6 @@ related: []
 | `report.audit-20261116` | [2026-11-16 文档审计：按单项目规范 2.1.1 迁移与 8 处内容纠偏](../audits/2026-11-16-dufs-gui.md) | explanation | report | archived |
 | `report.round6` | [第 6 批改造报告：网页标题、站点图标、圆角与版本号](../round-report.md) | explanation | report | archived |
 | `report.startup-benchmark` | [启动实测：单文件外壳 + onedir 落地缓存的取舍依据](../startup-benchmark-20261104.md) | explanation | report | archived |
-| `report.walkthrough-20261130` | [场景走查报告（v1.7.1，第 1–2 轮）](../walkthrough/report.md) | explanation | report | active |
+| `report.walkthrough-20261223` | [场景走查报告（v1.8.4，第 1–2 轮）](../walkthrough/report.md) | explanation | report | active |
 | `report.walkthrough-capabilities` | [场景走查 · 能力清单（走查基线）](../walkthrough/capabilities.md) | explanation | report | active |
 | `report.walkthrough-scenarios` | [场景走查 · 素材剧本与覆盖矩阵](../walkthrough/scenarios.md) | explanation | report | active |
