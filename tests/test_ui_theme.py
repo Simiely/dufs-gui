@@ -189,6 +189,71 @@ class DarkThemeContractTest(unittest.TestCase):
         self.assertEqual(listing.selected(), ["127.0.0.1"])
         win.destroy()
 
+    def test_bind_window_long_names_truncate_and_width_is_measured(self):
+        long_name = "超长中文网卡名称用于测试省略回退" * 3
+        items = [
+            NetIf("回环", "127.0.0.1", 4, "loopback", True, True),
+            NetIf(long_name, "10.0.0.5", 4, "ethernet", True, False),
+        ]
+        win = dialogs.build_bind_window(self.gui, items,
+                                        selected=["127.0.0.1"])
+        self.addCleanup(lambda: win.destroy() if win.winfo_exists() else None)
+        listing = win.binds_list
+        row = [r for r in listing._rows
+               if r["item"].address == "10.0.0.5"][0]
+        self.assertTrue(row["truncated"])
+        self.assertEqual(row["addr_label"].cget("text"), "10.0.0.5")
+        self.assertTrue(str(row["name_label"].cget("text")).endswith("…"))
+        self.assertIn(long_name, row["full_text"])
+        self.assertEqual(win._binds_size[0], dialogs.BIND_MAX_W)
+        self.assertIsNotNone(win.binds_tip)
+
+        short = [NetIf("中文网卡名称", "10.0.0.5", 4, "ethernet", True, False)]
+        width, cols = dialogs._bind_width_for(short, False, win)
+        addr_f = dialogs.font_object(win, dialogs.fonts()["mono"])
+        name_f = dialogs.font_object(win, dialogs.fonts()["caption"])
+        self.assertGreaterEqual(
+            width, addr_f.measure("10.0.0.5") + 8
+            + name_f.measure("中文网卡名称") + cols)
+        win.destroy()
+
+    def test_bind_window_refresh_add_remove_and_empty_roundtrip(self):
+        two = [
+            NetIf("回环", "127.0.0.1", 4, "loopback", True, True),
+            NetIf("以太网", "10.0.0.5", 4, "ethernet", True, False),
+        ]
+        one = [two[0]]
+        responses = iter([one, [], two])
+        win = dialogs.build_bind_window(
+            self.gui, two, selected=["127.0.0.1", "10.0.0.5"],
+            lister=lambda: next(responses))
+        self.addCleanup(lambda: win.destroy() if win.winfo_exists() else None)
+        self.assertEqual(win.binds_list.selected(),
+                         ["127.0.0.1", "10.0.0.5"])
+        win.binds_refresh()
+        self.assertEqual([i.address for i in win.binds_items], ["127.0.0.1"])
+        self.assertEqual(win.binds_list.selected(), ["127.0.0.1"])
+        self.assertIn("移除 1", win.binds_status.cget("text"))
+        self.assertEqual(str(win.binds_ok_button.cget("state")), "normal")
+
+        win.binds_refresh()
+        self.assertEqual(win.binds_items, [])
+        self.assertTrue(win._binds_empty)
+        self.assertIn("未检测到", win.binds_status.cget("text"))
+        self.assertEqual(win.binds_list.selected(), [])
+        self.assertEqual(str(win.binds_ok_button.cget("state")), "disabled")
+
+        win.binds_refresh()
+        self.assertEqual(len(win.binds_items), 2)
+        self.assertFalse(win._binds_empty)
+        self.assertIn("新增 2", win.binds_status.cget("text"))
+        self.assertEqual(win.binds_list.selected(), [])
+        self.assertEqual(str(win.binds_ok_button.cget("state")), "disabled")
+        win.binds_list._click_row(0)
+        self.assertEqual(win.binds_list.selected(), ["127.0.0.1"])
+        self.assertEqual(str(win.binds_ok_button.cget("state")), "normal")
+        win.destroy()
+
     def test_dwm_dark_titlebar_call_is_safe(self):
         with mock.patch("ctypes.windll") as windll:
             enable_windows_dark_titlebar(1234)

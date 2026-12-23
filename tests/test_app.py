@@ -165,6 +165,16 @@ class LayoutAndRenderTest(AppTestBase):
                      "btn_detail_toggle", "log_text", "log_vsb", "log_hsb"):
             self.assertTrue(hasattr(gui, name), f"缺少控件 {name}")
 
+    def test_path_card_compacts_and_option_menu_uses_dark_indicator(self):
+        from ui.theme import DARK as theme_dark
+        gui = self.make_gui()
+        gui._on_path_card_resize(mock.Mock(width=300))
+        self.assertEqual(gui.btn_open_dir.cget("text"), "目录")
+        gui._on_path_card_resize(mock.Mock(width=500))
+        self.assertEqual(gui.btn_open_dir.cget("text"), "打开目录")
+        self.assertEqual(str(gui.cmb_profile["menu"].cget("selectcolor")),
+                         theme_dark["fg"])
+
     def test_restore_maps_saved_config_and_preview(self):
         gui = self.make_gui(saved={
             "share_path": self.share, "port": 5123, "bind": "127.0.0.1",
@@ -457,6 +467,36 @@ class ActionsTest(AppTestBase):
             gui._drain_queues()
             err.assert_called_once_with(gui, "缺少 dufs", "详情")
 
+    def test_drain_queues_isolates_handler_and_render_errors(self):
+        gui = self.make_gui()
+        self.fake.events = [StateChanged("running"), StateChanged("stopped")]
+        real = gui._handle_event
+        calls = []
+
+        def flaky(event):
+            calls.append(event)
+            if len(calls) == 1:
+                raise RuntimeError("处理炸了")
+            real(event)
+
+        with mock.patch.object(gui, "_handle_event", side_effect=flaky), \
+                mock.patch("core.crashlog.write_report",
+                           return_value="C:/crash.log") as report:
+            gui._drain_queues()
+        self.assertEqual(len(calls), 2, "单条事件异常不得中断后续事件")
+        self.assertGreaterEqual(report.call_count, 1)
+        self.assertIn("界面事件处理失败：RuntimeError: 处理炸了",
+                      self.log_text(gui))
+        self.assertIsNotNone(gui._drain_after_id, "异常后必须继续下一拍轮询")
+        self.fake.events = [StateChanged("x")]
+        with mock.patch.object(gui, "_render",
+                               side_effect=RuntimeError("刷新炸了")), \
+                mock.patch("core.crashlog.write_report",
+                           return_value="C:/crash.log"):
+            gui._drain_queues()
+        self.assertIn("界面刷新失败：RuntimeError: 刷新炸了", self.log_text(gui))
+        self.assertIsNotNone(gui._drain_after_id)
+
     def test_drain_queues_stops_when_closing(self):
         gui = self.make_gui()
         gui._closing = True
@@ -640,6 +680,64 @@ class ProfileAndAdvancedTest(AppTestBase):
             gui._delete_profile()
         self.assertNotIn("工作", gui.app_cfg.profiles)
         self.assertEqual(gui.v_profile.get(), "")
+
+    def test_delete_profile_clears_current_and_keeps_other_selection(self):
+        gui = self.make_gui(
+            saved={"share_path": self.share, "port": 5123,
+                   "binds": ["127.0.0.1"]},
+            profiles={
+                "工作": {"share_path": self.share, "port": 6001,
+                         "binds": ["127.0.0.1"]},
+                "家里": {"share_path": self.share, "port": 6002,
+                         "binds": ["127.0.0.1"]},
+            }, current="工作")
+        with mock.patch.object(self.appmod.dialogs, "ask_yes_no",
+                               return_value=True):
+            gui.v_profile.set("家里")
+            gui._delete_profile()
+        self.assertNotIn("家里", gui.app_cfg.profiles)
+        self.assertEqual(gui.app_cfg.current, "工作")
+        self.assertEqual(gui.v_profile.get(), "工作")
+        with mock.patch.object(self.appmod.dialogs, "ask_yes_no",
+                               return_value=True):
+            gui.v_profile.set("工作")
+            gui._delete_profile()
+        self.assertNotIn("工作", gui.app_cfg.profiles)
+        self.assertEqual(gui.app_cfg.current, "")
+        self.assertEqual(gui.v_profile.get(), "")
+
+    def test_advanced_close_button_cleanup_margins_and_busy_lock(self):
+        gui = self.make_gui(saved={
+            "share_path": self.share, "port": 5123, "binds": ["127.0.0.1"]})
+        base = len(gui.config_widgets)
+        gui._open_advanced()
+        self.assertIsNotNone(gui.adv_win)
+        self.assertIsNotNone(gui.btn_adv_close)
+        self.assertEqual(int(gui._adv_content.grid_info()["padx"]), 16)
+        self.assertEqual(int(gui._adv_content.grid_info()["pady"]), 16)
+        gui.btn_adv_close.invoke()
+        self.assertIsNone(gui.adv_win, "关闭按钮必须走统一清理入口")
+        self.assertIsNone(gui.btn_adv_close)
+        self.assertEqual(len(gui.config_widgets), base,
+                         "复选框引用不得留在 config_widgets")
+
+        self.fake.snap = make_snap(
+            status=ServiceStatus.RUNNING, status_text="运行中", running=True,
+            busy=True, level=Level.RUN)
+        gui._render()
+        gui._open_advanced()
+        self.assertEqual(len(gui._adv_widgets), 8)
+        for cb in gui._adv_widgets:
+            self.assertEqual(str(cb.cget("state")), "disabled")
+        gui.btn_adv_close.invoke()
+        self.assertEqual(len(gui.config_widgets), base)
+
+        self.fake.snap = make_snap()
+        gui._render()
+        gui._open_advanced()
+        for cb in gui._adv_widgets:
+            self.assertEqual(str(cb.cget("state")), "normal")
+        gui.btn_adv_close.invoke()
 
     def test_advanced_dialog_sections_and_web_meta(self):
         gui = self.make_gui(saved={
