@@ -27,8 +27,8 @@ related: []
 | C-05 | 通配地址互斥 | `ui/bindlist.py` | 选 0.0.0.0 清其他，选其他清 0.0.0.0 |
 | C-06 | 端口校验与空闲检测 | `core/config.py`、`app.py` | 1–65535；检测端口占用并建议可用端口 |
 | C-07 | 地址预览与行内动作 | `ui/addrlist.py`、`app.py` | 最多显示 3 行 + 溢出提示；打开/复制；未运行打开提示先开启；运行中失败地址打开提示该地址未运行并查失败详情 |
-| C-08 | 配置读写、迁移与坏文件备份 | `core/config.py` | 默认值/旧版迁移/过高版本拒绝；坏 JSON 备份后回默认；current 指向不存在方案时清空并提示 |
-| C-09 | 配置方案 | `app.py`、`core/config.py`、`ui/layout.py` | 读取/保存/切换/删除；切换即存旧方案；删除当前清空 current |
+| C-08 | 配置读写、迁移与坏文件备份 | `core/config.py` | 默认值/旧版迁移/过高版本拒绝；坏 JSON 备份后回默认；历史 profiles/current 字段移除并清理，缺 current_config 时迁出当前选中方案 |
+| C-09 | 当前配置自动保存 | `app.py`、`core/config.py`、`ui/layout.py` | 启动成功或退出时保存当前表单到 current_config；界面无方案列表/保存/删除 |
 | C-10 | 高级设置弹窗骨架 | `ui/advanced.py` | 16px 外边距、卡片分组、可滚动、固定深色、统一关闭清理 |
 | C-11 | 网页外观（标题 / 图标） | `app.py`、`ui/advanced.py` | 标题最长 48 字符；只改网页标签不改窗口标题；图标限 .ico/留空默认 |
 | C-12 | 网页能力与渲染 | `core/config.py`、`ui/advanced.py` | 上传/删除/搜索/打包/符号链接/CORS/美化界面；隐藏规则；渲染模式 |
@@ -43,7 +43,7 @@ related: []
 | C-21 | 关闭与收尾 | `app.py`、`core/service.py` | 运行中确认；优雅关闭服务并落盘；销毁取消 Tk 回调 |
 | C-22 | 固定深色主题与自绘控件 | `ui/theme.py`、`ui/widgets.py` | 禁止 ttk/系统 messagebox；FlatButton/Checkbutton/Scrollbar 全深色 |
 | C-23 | 自绘深色对话框 | `ui/dialogs.py` | 输入/确认/提示/警告/错误；Esc 取消/Return 确认；主按钮加粗 |
-| C-24 | 主界面 1:1 布局 | `ui/layout.py` | 960×720、两栏 5:6、六卡片、内边距与旧版一致；路径卡窄宽自适应文案 |
+| C-24 | 主界面布局 | `ui/layout.py` | 960×720、两栏 5:6、五卡片（配置方案卡已移除）、内边距与旧版一致；路径卡窄宽自适应文案 |
 | C-25 | 口令脱敏与本地边界 | `core/config.py`、`core/service.py` | 命令行日志隐藏口令；默认仅本机回环预览 |
 | C-26 | 服务层故障隔离与终态 | `core/service.py` | 单工作线程所有权；事件级/外层异常隔离；致命错误进入明确终态 |
 | C-27 | 真实进程测试与打包自检 | `tests/test_real_dufs.py`、`DufsGui.spec`、`tools/gui_selftest.py` | 真实 dufs 启停/健康；exe `--selftest` 验证内置资源 |

@@ -1,7 +1,7 @@
 ---
 id: report.walkthrough-20261223
-title: 场景走查报告（v1.8.4–v1.8.7，第 1–4 轮）
-summary: 28 条链路四轮重走：共发现 16 项问题（2 🔴，15 修 / 1 记录），回归用例由 283 增至 291 项且全绿；残余风险为可见 GUI 观感与真实键鼠手感待用户自测。
+title: 场景走查报告（v1.8.4–v1.8.8，第 1–5 轮）
+summary: 28 条链路四轮缺陷走查（16 项：2 🔴，15 修 / 1 记录）后，第5轮按用户要求移除配置方案功能；C-09/S-03/S-07 已改写，291→290 项测试全绿；残余风险为可见 GUI 观感待自测。
 type: explanation
 kind: report
 status: active
@@ -13,7 +13,7 @@ last_reviewed: 2026-12-23
 related: []
 ---
 
-# 28 条链路走查报告（2026-12-23 · v1.8.4 → v1.8.7）
+# 28 条链路走查报告（2026-12-23 · v1.8.4 → v1.8.8）
 
 > 方法：场景走查 v3（能力清单 → 素材剧本 → 分级走查 → 报告 → 修复闭环 → 迭代停止）。
 > 约束：遵循用户要求「不启动可见程序、不操作鼠标键盘、不截图」，本轮用**静态读码 + 隐藏 Tk（withdraw）+ 单测/脚本断言**取证；
@@ -25,6 +25,7 @@ related: []
 - 第 2 轮（修复后回归 + 探索会话复验）：受影响的 16 条链与冒烟集全绿；回归用例由 283 增至 289 项（+6）；pyflakes 0；隐藏 Tk 连续 15 次开关高级弹窗、10 次刷新网卡弹窗无引用增长/重复行。
 - 第 3 轮（用户追加·静态读码 + 隐藏 Tk 边界探测）：发现 W-10 ~ W-13（均非 🔴：网卡弹窗长列表滚轮/方向键、运行中失败地址打开文案、配置失效 current、文档语义），已全部修复/纠偏；新增 2 项回归测试并扩展 1 项。
 - 第 4 轮（用户要求最终再走查·定向回归 + 新改动复核）：发现 W-14 ~ W-16（方向键方向反转、行点击焦点不一致、文档选中行高亮措辞），均已修复/纠偏；全量 `291 tests OK (skipped=1)`；pyflakes 0；隐藏 Tk 复核方向键调用参数与点击焦点。
+- 第 5 轮（用户产品裁剪，非缺陷）：按用户要求移除「配置方案」全部入口与数据字段（`profiles`/`current` 及 UI 卡片/保存/切换/删除）；旧配置载入忽略并提示、缺 `current_config` 时迁出旧当前方案；回归用例 291→290（删除 2 个方案用例、新增 1 个迁移用例），全量通过。
 - 旧能力清单/剧本停留在 v1.7（含已删除的二维码、圆角、ttk 主题、旧模块），第 1 轮整体重写为 30 项能力、28 条链，第 3 轮同步更新交互与配置边界描述。
 
 ## 问题清单
@@ -39,11 +40,13 @@ related: []
 | W-07 | 🟡 UX | 删除当前方案后 `app_cfg.current` 仍指向已删名称，界面显示/保存语义残留 | `app.py:389-401` | S-03,S-07,S-20 | 3×3=9 | 当前方案悬空、下次保存写回无效 current | ✅ 已修 + 测试 |
 | W-05 | 🟡 UX | 网卡弹窗宽度按字符数估算、未按真实字体测量；超长中文名不省略、无悬停完整值；说明行宽度不足 | `ui/theme.py:56-90`、`ui/bindlist.py:176-227`、`ui/dialogs.py:207-261,308-319` | S-16,S-17,S-23 | 3×2=6 | 文字被裁、列错位、窄屏溢出 | ✅ 已修 + 测试 |
 | W-08 | 🟡 文档/素材错误 | 走查基线、README 与使用/知识文档仍写已删除的二维码、圆角、ttk、`core/theme.py`、`ui/dialog.py` 等 | `docs/walkthrough/*`、`README.md`、`docs/使用指南.md`、`docs/知识总结.md`、`schema/agents.template.md` | 全链路 | 2×2=4 | 误导维护与使用；版本测试拦下 README 仍写 v1.8.4 | ✅ 已重写/纠偏 |
-| W-09 | ⚪ 极低 | 高级设置中非复选框字段运行中仍可改（沿旧版），与复选框锁定/「停止后生效」提示略不一致；方案切换不会自动把旧方案未保存修改写回方案，需点「保存」，退出时保存当前表单配置 | `ui/advanced.py`、`app.py:374-387` | S-14,S-03 | 2×2=4 | 行为符合旧版，无数据丢失 | 📌 记录为已知行为（第3轮修正措辞） |
+| W-09 | ⚪ 极低 | 高级设置中非复选框字段运行中仍可改（沿旧版），与复选框锁定/「停止后生效」提示略不一致（原方案切换部分已随第5轮移除） | `ui/advanced.py`、`app.py` | S-14 | 2×2=4 | 行为符合旧版，无数据丢失 | 📌 记录为已知行为 |
 | W-10 | 🟡 UX | 网卡弹窗 >20 行滚动时，滚轮只绑在 Canvas 上、行/复选框/标签盖住后滚不动；方向键未实现，焦点行无高亮（文档却声称方向键可操作） | `ui/bindlist.py:60-85,222-310` | S-16,S-17 | 4×2=8 | 长列表只能拖滚动条，键盘操作不可见 | ✅ 第3轮已修 + 测试 |
 | W-11 | 🟡 UX | 运行中部分地址失败时点该行置灰「打开」，`_open_url` 只判断 URL 不在 `running_urls`，误弹「服务未运行，请先开启共享」 | `app.py:767-782` | S-05,S-09 | 3×2=6 | 提示与真实状态矛盾，误导排查 | ✅ 第3轮已修 + 测试 |
 | W-12 | ⚪ 低 | 配置加载时 `current` 指向不存在方案（手改配置/旧数据）未清理也无提示，UI 空选但保存时继续写回失效 current | `core/config.py:416-422` | S-03,S-07,S-20 | 2×2=4 | 当前方案悬空，需手改配置恢复 | ✅ 第3轮已修 + 测试 |
 | W-13 | ⚪ 低 | 文档/素材细节偏差：W-09 描述为「切换即落盘」、网卡弹窗未说明滚轮/焦点高亮、失败地址打开文案与方案切换保存语义未写清 | `docs/walkthrough/report.md`、`docs/使用指南.md`、`schema/agents.template.md` | 全链路 | 2×1=2 | 文档与实现不完全一致 | ✅ 第3轮已纠偏 |
+
+> 第 5 轮产品裁剪：用户要求移除「配置方案」。W-07（删除方案 current 残留）、W-12（失效 current）与 C-09/S-03/S-07 的方案部分随功能删除而失效；历史记录保留，当前能力/剧本已改写为「当前配置自动保存」与「旧方案字段迁移」。
 | W-14 | 🟡 UX | 第3轮 Canvas `<Up>/<Down>` 方向绑反：Up 向下滚、Down 向上滚 | `ui/bindlist.py:69-70,299-306` | S-16,S-17 | 3×2=6 | 键盘滚动方向与直觉相反 | ✅ 第4轮已修 + 测试 |
 | W-15 | 🟡 UX | 点击列表行/复选框未移动键盘焦点，焦点高亮留在旧行，随后按空格会勾选旧行 | `ui/bindlist.py:226-232,319-342` | S-16,S-17 | 3×2=6 | 鼠标点击后键盘操作目标错位 | ✅ 第4轮已修 + 测试 |
 | W-16 | ⚪ 低 | 使用指南写「选中行有背景高亮」，实现为「键盘焦点行背景高亮 + 勾选框蓝底对勾」，未区分选中与焦点 | `docs/使用指南.md:159-164` | S-16,S-26 | 2×1=2 | 文档与视觉行为不一致 | ✅ 第4轮已纠偏 |
@@ -54,11 +57,11 @@ related: []
 |---|---|---|
 | S-01 | 通 | `app.py:727`、`ui/layout.py:25`、`core/service.py:188,445`、`core/launch.py:68`；`tests/test_app.py` |
 | S-02 | 通 | `core/service.py:445,590`、`app.py:1017`；`tests/test_service.py` |
-| S-03 | 通 | `app.py:345,362,374`、`ui/theme.py:168`；`tests/test_app.py::LayoutAndRenderTest` |
+| S-03 | 通 | `app.py:290-295,326-342`、`core/config.py`；`tests/test_app.py::test_restore_maps_saved_config_and_preview`、`tests/test_config_migration.py` |
 | S-04 | 通 | `core/service.py:472`、`core/launch.py:163`；`tests/test_service.py` |
 | S-05 | 通 | `app.py:762,767-782`、`ui/addrlist.py:16,227`；`tests/test_app.py::test_copy_and_open_url`（含运行中失败地址文案） |
 | S-06 | 通 | `core/config.py:250`、`app.py:202`；`tests/test_app.py` |
-| S-07 | 通 | `app.py:389`；新增 `test_delete_profile_clears_current_and_keeps_other_selection` |
+| S-07 | 通 | `core/config.py:402-430`；`test_legacy_profiles_removed_and_selected_profile_salvaged`、`test_legacy_profiles_salvaged_into_current_config` |
 | S-08 | 通 | `app.py:720`、`core/service.py:445`、`ui/dialogs.py:171`；`tests/test_app.py` |
 | S-09 | 通 | `core/launch.py:68`、`core/service.py:722`、`app.py:608`；`tests/test_service.py` |
 | S-10 | 通 | `core/launch.py:60`、`core/service.py:472`、`core/dufsbin.py:62-75`；`tests/test_launch.py` |
@@ -71,13 +74,13 @@ related: []
 | S-17 | 通 | `ui/bindlist.py:74,94,167,222-342`、`ui/dialogs.py:354`；`test_bind_window_refresh_add_remove_and_empty_roundtrip` + `test_bind_rows_bind_wheel_arrow_focus_and_highlight`（含方向键方向/点击焦点断言） |
 | S-18 | 通 | `app.py:433,446`、`ui/bindlist.py:74`；`tests/test_app.py` |
 | S-19 | 通 | `ui/bindlist.py:152,262`；`tests/test_ui_theme.py` |
-| S-20 | 通 | `core/config.py:390,416-422,466,521`、`app.py:326`；`tests/test_core.py::test_missing_current_profile_cleared_with_notice` |
+| S-20 | 通 | `core/config.py:390-466,521`、`app.py:326`；`tests/test_config_migration.py::ConfigMigrationTest` |
 | S-21 | 通 | `core/config.py:164`、`core/service.py:445`、`app.py:923`；`tests/test_launch.py` |
 | S-22 | 通 | `app.py:917,923,973`；`tests/test_app.py` |
 | S-23 | 通 | `ui/advanced.py:119-292`、`app.py:829,911`；`tests/test_app.py::AdvancedDialogTest` |
 | S-24 | 通 | `app.py:829,845`、`ui/advanced.py:58-101`；`tests/test_app.py` |
 | S-25 | 通 | `ui/advanced.py:84-100`；`test_advanced_close_button_cleanup_margins_and_busy_lock` + 15 次复开脚本 |
-| S-26 | 通 | `ui/layout.py:25`、`ui/theme.py:13,168,187`、`ui/widgets.py:17,93,117`；新增 OptionMenu/路径卡断言 |
+| S-26 | 通 | `ui/layout.py:25,63-65`、`ui/widgets.py:17,93,117`；`test_layout_structure_matches_old_two_column_design`（无 cmb_profile/v_profile） |
 | S-27 | 通 | `app.py:1017,1030,1051`；`test_drain_queues_isolates_handler_and_render_errors` |
 | S-28 | 通 | `core/service.py`、`tests/test_real_dufs.py`、`tools/gui_selftest.py`；本轮全量测试含真实链路门禁 |
 
@@ -141,7 +144,7 @@ related: []
 - 服务层单一工作线程所有权与不可变快照清晰，UI 线程零文件/网络重活，启停取消令牌 + 单调时钟覆盖完整。
 - 双通道事件总线（控制 SimpleQueue + 有界日志队列）从根上避免了满队列阻塞控制事件的死锁。
 - 主题层统一 `DARK/SPACE/fonts()` 与 `FlatButton/FlatCheckbutton/FlatScrollbar`，经典 tk 无 ttk/系统 messagebox；`core/` 保持零 Tk 依赖并有 AST 契约测试兜底。
-- 主界面 960×720 两栏 5:6、六卡片与旧布局一致；地址列表最多 3 行 + 溢出提示、多地址并行隔离与 Job Object 收尾设计完整。
+- 主界面 960×720 两栏 5:6、五卡片（v1.8.8 已移除配置方案）与旧布局结构一致；地址列表最多 3 行 + 溢出提示、多地址并行隔离与 Job Object 收尾设计完整。
 - 真实 dufs 端到端测试与自检脚本在库，`--selftest` 覆盖内置资源/编码/无桌面弹窗场景。
 
 ## 结论三问
@@ -155,8 +158,8 @@ related: []
 1. 已完成（≥12 必修）：W-01、W-06、W-03 已修复并补回归测试。
 2. 已完成（8-11 建议修）：W-02、W-04、W-07、W-10 已修复并补测试。
 3. 已完成（<8 可选但顺手）：W-05 字体测量/省略/悬停、W-11 失败地址文案、W-12 失效 current、W-08/W-13 文档与基线均已补齐。
-4. 记录不修：W-09 沿旧版行为（高级字段运行中可改；方案切换不自动保存旧方案未保存修改，需点保存），如后续需要统一再单独立项。
-5. 用户自测建议：启动 `DufsGui-v1.8.7.exe` 目视确认主窗比例、高级弹窗边距、网卡长名省略/悬停、>20 行滚轮与 Up/Down 方向、点击行焦点高亮，并跑一次真实启停与部分失败场景。
+4. 记录不修：W-09 沿旧版行为（高级设置非复选框字段运行中仍可改），如后续需要统一再单独立项。
+5. 用户自测建议：启动 `DufsGui-v1.8.8.exe` 目视确认主窗五卡片比例、无配置方案入口、高级弹窗边距、网卡长名省略/悬停、>20 行滚轮与 Up/Down 方向、点击行焦点高亮，并跑一次真实启停与部分失败场景。
 
 ## 轮次与停止判定
 
@@ -164,4 +167,5 @@ related: []
 - 第 2 轮：修复 W-01~W-08，回归用例 283→289，重走受影响 16 链与冒烟集：全绿；2 个探索会话复验零新问题。
 - 第 3 轮（用户追加）：探索会话 Charter 3 + 定向探测 → W-10~W-13（0 🔴），修复/纠偏后回归用例 289→291 全绿；同轮定向复验无新问题，但未再开第 4 轮（达到 v3 轮次上限 3）。
 - 第 4 轮（用户要求最终再走查）：Charter 4 复核第 3 轮新增键盘/焦点逻辑 → W-14~W-16（0 🔴），修复/纠偏后 291 项全绿、定向断言通过。
-- 停止判定：🔴 清零 ✓；回归全绿 ✓；用户明确要求“最后再走查一次”，第 4 轮已收口且无新未决项。残余风险：真机可见 GUI 的像素观感与真实滚轮/键盘手感需用户自测（受不启动可见程序约束）；后续如再改动 `ui/bindlist.py` 必须复跑滚轮方向/焦点回归。
+- 第 5 轮（产品裁剪）：移除配置方案（UI 卡、v_profile、profiles/current 字段、保存/切换/删除方法），旧配置迁移与测试更新；回归用例 291→290 全绿，构建与真机自测前残余风险同第 4 轮。
+- 停止判定：🔴 清零 ✓；回归全绿 ✓；用户明确要求“最后再走查一次”，第 4 轮已收口且无新未决项；第 5 轮仅做用户指定的功能移除与兼容迁移，无新缺陷。残余风险：真机可见 GUI 的像素观感与真实滚轮/键盘手感需用户自测（受不启动可见程序约束）；后续如再改动 `ui/bindlist.py` 必须复跑滚轮方向/焦点回归。

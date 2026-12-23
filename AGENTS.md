@@ -53,8 +53,8 @@
     启动时复制到 `%APPDATA%\DufsGui\webui` 再注入（`core/webtweak.py`）。GUI 窗口标题固定「Dufs GUI」。
 13. **网页顶栏是满宽 sticky bar，不要加 `max-width`**。要与 `.main` 的 1280px 容器共用左边线，
     只能改 `.head` 的左右 padding；≤640px 必须显式补 12px。
-14. **主窗默认尺寸 = `minsize` 960×720**，两栏 5:6、六卡片，先 `minsize` 后 `geometry`。
-    高级弹窗保持 16px 内外边距与固定底栏；界面已移除二维码与圆角卡片，不要在文档/素材中复活。
+14. **主窗默认尺寸 = `minsize` 960×720**，两栏 5:6、五卡片，先 `minsize` 后 `geometry`。
+    高级弹窗保持 16px 内外边距与固定底栏；界面已移除二维码、圆角卡片与配置方案，不要在文档/素材中复活。
 
 ## 约定
 
