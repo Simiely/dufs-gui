@@ -22,17 +22,6 @@ RANK_UNAVAILABLE = 4
 RANK_LOOPBACK = 5
 
 
-#: 网卡类型图标（emoji）。选择依据：语义直接、Segoe UI Emoji 覆盖稳定。
-_KIND_ICONS = {
-    "ethernet": "🔌",     # 有线：插头
-    "wifi": "📶",         # 无线信号格
-    "vpn": "🔒",          # 加密隧道
-    "virtual": "🧩",      # 虚拟/叠加组件
-    "other": "🔗",
-    "loopback": "🔁",     # 本机回环
-    "wildcard": "🌐",     # 所有网卡
-}
-
 _VPN_HINTS = (
     "vpn", "tap-windows", "tap adapter", "tunnel", "wireguard", "tailscale",
     "zerotier", "openvpn", "forticlient", "sangfor", "easyconnect", "pptp",
@@ -88,11 +77,6 @@ class NetIf:
         if not self.address:
             return "无地址（不可用）"
         return "已连接" if self.is_up else "未连接（不可用）"
-
-    @property
-    def icon(self) -> str:
-        """语义图标：以太网/无线/虚拟/回环/通配各自不同。"""
-        return _KIND_ICONS.get(self.kind, _KIND_ICONS["other"])
 
     @property
     def label(self) -> str:
@@ -440,8 +424,3 @@ def sort_loopback_last(addresses) -> list[str]:
             is_loop = False
         (loop if is_loop else plain).append(addr)
     return plain + loop
-
-
-def ip_summary(addresses) -> str:
-    """紧凑的 IP 摘要：单个就是 IP，多个用 · 分隔。"""
-    return " · ".join(sort_loopback_last(addresses))
