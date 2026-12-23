@@ -266,7 +266,9 @@ class InstanceManager:
             return True
         deadline = time.monotonic() + max(0.0, float(wait))
         futures = {}
-        with ThreadPoolExecutor(max_workers=min(8, len(pending))) as pool:
+        # 所有地址同时开始等待：任务只是轮询/睡眠（I/O bound），限制成 8 会让
+        # 第 9 个以后的地址在队列里耗掉共享 deadline，被误判超时。
+        with ThreadPoolExecutor(max_workers=len(pending)) as pool:
             for st in pending:
                 plan = st.plan
                 futures[pool.submit(st.process.wait_ready, st.port,
