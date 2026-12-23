@@ -1,6 +1,6 @@
 # AGENTS.md · dufs-gui 项目规则
 
-> 📌 **文档基线**：2026-12-23 —— 下载/上传完成日志、隐藏成功页面 GET 原始日志、彩色提示与方案/技能归档（v1.8.13）
+> 📌 **文档基线**：2026-12-23 —— 下载/上传完成日志、日志降噪、方案/技能归档与在线更新（v1.8.14）
 > 更新文档/代码后请更新此行（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 >
 > 本文件由 `tools/repo-kit/generate.py` 从 [`schema/agents.template.md`](schema/agents.template.md)
@@ -60,6 +60,9 @@
     「下载完成 / 上传完成：路径（来自 IP） · 当前无下载/上传 / 还有 N 个在下载/上传」，并在文档中如实注明限制。
     日志配色由 `ui/layout.py` 的 `download`（`DARK["accent"]`）/`upload`（`DARK["ok"]`）标签与 `app.py::_log_line_tag` 控制。
     未转成下载提示的成功 GET 原始访问行（目录页/静态资源/hash/search）应隐藏，避免刷屏；失败请求（4xx/5xx）保留。
+- **在线更新**（`core/updater.py`、`app.py`、`.github/workflows/release.yml`、`tools/make_manifest.py`）：清单只读
+  app-releases 的 `dufs-gui/latest.json`（schema 2），资产放本仓库 Release；启动不自动联网，后台线程完成拉取/校验/
+  下载，PowerShell 等旧进程退出后替换当前 exe 与 `_internal`，失败回滚；UI 线程禁止网络/文件 I/O。
 
 ## 约定
 
@@ -103,8 +106,8 @@ pwsh tools/update-repo-kit.ps1 -Check
 
 ## 当前规模
 
-- 页面：33（critical=0）
-- 按 type：explanation=28, how-to=3, reference=2
+- 页面：34（critical=0）
+- 按 type：explanation=29, how-to=3, reference=2
 - 词表版本：2.10.0
 
 ## 边界

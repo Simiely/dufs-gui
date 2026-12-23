@@ -50,3 +50,4 @@ related: []
 | C-28 | 保存/导出/资源错误提示 | `app.py`、`ui/dialogs.py` | 保存失败、导出失败、目录缺失、皮肤/图标无效等给出可读提示 |
 | C-29 | 界面事件泵异常隔离与自续订 | `app.py` | 控制/日志双通道；单条事件或刷新异常写日志与崩溃报告，轮询必续订 |
 | C-30 | 弹窗与窗口生命周期清理 | `ui/advanced.py`、`app.py`、`ui/dialogs.py` | 关闭按钮走统一清理，移除配置控件引用，取消 after/after_idle 回调 |
+| C-31 | 在线更新 | `core/updater.py`、`app.py`、`main.py`、`ui/layout.py`、`tools/make_manifest.py`、`.github/workflows/release.yml` | 主界面「检查更新」后台读 app-releases schema 2 清单、校验 sha256/大小、安全解压，PowerShell 等旧 PID 退出后替换当前 exe 与 `_internal` 并重启，失败回滚；启动不联网；源码运行不支持；`--check-update` 只读检查 |

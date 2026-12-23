@@ -40,6 +40,7 @@ related: []
 | [方案：基于 dufs 访问日志的下载与上传完成提示](../方案记录/访问日志完成提示.md) | decision | active | @simiely | normal | `core/downloads.py` |
 | [方案：精简配置方案与高级设置后的旧配置兼容](../方案记录/配置精简与兼容.md) | decision | active | @simiely | normal | `core/config.py` |
 | [方案：单工作线程、双通道事件总线与统一协作取消](../方案记录/内核并发与取消.md) | decision | active | @simiely | normal | `core/service.py` |
+| [方案：基于 app-releases 清单的在线更新](../方案记录/在线更新.md) | decision | active | @simiely | normal | `core/updater.py` |
 | [经验总结：dufs-gui 的失败模式与做法](../经验总结.md) | note | active | @simiely | normal | `DEVELOPMENT.md` |
 
 ## Reports
@@ -49,7 +50,7 @@ related: []
 | [2026-11-16 文档审计：按单项目规范 2.1.1 迁移与 8 处内容纠偏](../audits/2026-11-16-dufs-gui.md) | archived | @simiely | normal | `CHANGELOG.md` |
 | [第 6 批改造报告：网页标题、站点图标、圆角与版本号](../round-report.md) | archived | @simiely | normal | `CHANGELOG.md` |
 | [启动实测：单文件外壳 + onedir 落地缓存的取舍依据](../startup-benchmark-20261104.md) | archived | @simiely | normal | `CHANGELOG.md` |
-| [场景走查报告（v1.8.4–v1.8.12，第 1–9 轮）](../walkthrough/report.md) | active | @simiely | normal | `CHANGELOG.md` |
+| [场景走查报告（v1.8.4–v1.8.14，第 1–10 轮）](../walkthrough/report.md) | active | @simiely | normal | `CHANGELOG.md` |
 | [场景走查 · 能力清单（走查基线）](../walkthrough/capabilities.md) | active | @simiely | normal | `CHANGELOG.md` |
 | [场景走查 · 素材剧本与覆盖矩阵](../walkthrough/scenarios.md) | active | @simiely | normal | `CHANGELOG.md` |
 
@@ -83,6 +84,7 @@ related: []
 | `decision.access-log-transfers` | [方案：基于 dufs 访问日志的下载与上传完成提示](../方案记录/访问日志完成提示.md) | explanation | decision | active |
 | `decision.config-pruning` | [方案：精简配置方案与高级设置后的旧配置兼容](../方案记录/配置精简与兼容.md) | explanation | decision | active |
 | `decision.kernel-concurrency` | [方案：单工作线程、双通道事件总线与统一协作取消](../方案记录/内核并发与取消.md) | explanation | decision | active |
+| `decision.online-update` | [方案：基于 app-releases 清单的在线更新](../方案记录/在线更新.md) | explanation | decision | active |
 | `docs.build` | [打包、产物校验与供应链](../打包与供应链.md) | how-to | standard | active |
 | `docs.experience-summary` | [经验总结：dufs-gui 的失败模式与做法](../经验总结.md) | explanation | note | active |
 | `docs.index` | [Dufs GUI 文档索引](../index.md) | reference | index | active |
@@ -110,6 +112,6 @@ related: []
 | `report.audit-20261116` | [2026-11-16 文档审计：按单项目规范 2.1.1 迁移与 8 处内容纠偏](../audits/2026-11-16-dufs-gui.md) | explanation | report | archived |
 | `report.round6` | [第 6 批改造报告：网页标题、站点图标、圆角与版本号](../round-report.md) | explanation | report | archived |
 | `report.startup-benchmark` | [启动实测：单文件外壳 + onedir 落地缓存的取舍依据](../startup-benchmark-20261104.md) | explanation | report | archived |
-| `report.walkthrough-20261223` | [场景走查报告（v1.8.4–v1.8.12，第 1–9 轮）](../walkthrough/report.md) | explanation | report | active |
+| `report.walkthrough-20261223` | [场景走查报告（v1.8.4–v1.8.14，第 1–10 轮）](../walkthrough/report.md) | explanation | report | active |
 | `report.walkthrough-capabilities` | [场景走查 · 能力清单（走查基线）](../walkthrough/capabilities.md) | explanation | report | active |
 | `report.walkthrough-scenarios` | [场景走查 · 素材剧本与覆盖矩阵](../walkthrough/scenarios.md) | explanation | report | active |

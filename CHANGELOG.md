@@ -3,6 +3,18 @@
 本项目版本格式：`主版本.次版本.修订`，按版本倒序分节。
 版本号唯一定义在 [`core/__init__.py`](core/__init__.py) 的 `APP_VERSION`，界面标题与打包产物名均从它派生，不要在多处改。
 
+## [1.8.14] - 2026-12-23
+
+- **在线更新**：新增 `core/updater.py`，按 app-releases `dufs-gui/latest.json`（schema 2）检查版本，
+  后台下载并校验大小/sha256，zip-slip 防护解压后由 UTF-8 BOM PowerShell 脚本等旧进程退出再替换当前 exe
+  与 `_internal`（兼容 onefile/onedir）、观察 1.5s、失败回滚并清理 `update/`；主界面新增「检查更新」按钮，
+  启动不自动联网，源码运行提示手动下载；新增 `--check-update` 只读 CLI（0/3/1）。
+- **发布工具**：新增 `tools/make_manifest.py` 与 `.github/workflows/release.yml`（tag `v*` 构建 onedir zip、
+  自检、生成 `latest.json`、发布 Release）；DufsGui.spec 显式收集 `core.updater`。
+- **测试/文档**：新增 `tests/test_updater.py` 与隐藏 Tk 更新流程用例；更新 README、使用指南、打包与供应链、
+  知识总结、DEVELOPMENT、AGENTS 模板、方案记录/在线更新与走查能力/剧本/报告；全量 314 项测试通过（skipped=1），
+  pyflakes 0，`DufsGui-v1.8.14.exe --selftest` 通过。
+
 ## [1.8.13] - 2026-12-23
 
 - **方案与技能归档**：新增 `docs/方案记录/` 三篇决策记录（内核并发与取消、访问日志完成提示、配置精简与兼容）

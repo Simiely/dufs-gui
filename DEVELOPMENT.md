@@ -40,6 +40,7 @@ core/
   dufsbin.py       dufs.exe 的查找 / 释放 / 安装 / 皮肤目录定位与校验
   server.py        DufsProcess：子进程启停、日志采集、就绪探测、DLL 环境清理
   service.py       单一工作线程服务层：状态机、协作取消、事件总线、故障隔离与快照
+  updater.py       在线更新：app-releases schema 2 清单/校验/安全解压/PowerShell 替换与回滚
   events.py        控制/日志双通道事件类型与 EventBus
   health.py        健康探测
   netutil.py       本机 IP、端口占用检测、空闲端口推荐、前缀规范化
@@ -68,6 +69,9 @@ tests/             标准库 unittest；tk_stub.py 提供无 tkinter 环境下�
 - 真机自检：`python tools/gui_smoke.py`（需要带 tkinter 的解释器；`--shots DIR` 顺便截图，需 Pillow）——覆盖桩测不了的三类：
   真实几何（卡片高度必须 ≥ 内容请求高度，动态增删行后要能缩回）、真实进程（起 dufs → HTTP 取文件 → 停止后端口释放）、
   真实交互（网卡弹窗刷新到空态后「确定」必须置灰）。`bin/dufs.exe` 缺失时自动跳过启动相关检查。
+- 在线更新：`.github/workflows/release.yml`（tag `v*` → onedir zip → `--selftest` → `latest.json` → Release）；
+  客户端读 app-releases 的 `dufs-gui/latest.json`，更新在后台线程执行，退出前 `_exit_for_update` 优雅停服务、
+  保存配置并销毁窗口，替换脚本等旧 PID 退出后换 exe/`_internal` 并观察 1.5s，失败回滚。
 - Windows CI：`.github/workflows/windows-ci.yml`
   - `unittest` job：`windows-latest`，矩阵 Python 3.9 / 3.12，只跑标准库 unittest
   - `build-check` job：Python 3.14，安装 `requirements.txt` 锁定依赖 → 打包 onefile
