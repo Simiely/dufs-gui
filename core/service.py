@@ -20,6 +20,7 @@ from . import dufsbin, webtweak
 from .cancel import Cancelled, check
 from .config import ServerConfig, config_file
 from .dufsbin import webui_dir
+from .downloads import DownloadTracker
 from .events import (ErrorOccurred, EventBus, HealthChanged, Log,
                      ProcessExited, ServiceEvent, StartFinished,
                      StateChanged, Stopped)
@@ -139,6 +140,7 @@ class Service:
             bus_kwargs["log_maxsize"] = log_maxsize
         #: 进程读取线程 / 健康探测线程 -> 工作线程 的内部事件通道
         self._inbound = EventBus(wakeup=self._wake, **bus_kwargs)
+        self._downloads = DownloadTracker()
         #: 工作线程 -> 界面线程 的事件通道
         self._outbound = EventBus(**bus_kwargs)
         self._commands: queue.SimpleQueue = queue.SimpleQueue()
@@ -381,13 +383,15 @@ class Service:
                                           traceback.format_exc())
                 except Exception:  # noqa: BLE001
                     pass
-        forwarded = 0
-        while forwarded < LOG_FORWARD_MAX:
+        lines: list[str] = []
+        while len(lines) < LOG_FORWARD_MAX:
             line = self._inbound.get_log_nowait()
             if line is None:
                 break
-            self._outbound.log(line)
-            forwarded += 1
+            lines.append(line)
+        if lines:
+            for line in self._downloads.process_lines(lines):
+                self._outbound.log(line)
         dropped = self._inbound.take_dropped()
         if dropped:
             self._outbound.emit(Log(f"（日志过载，已丢弃 {dropped} 行）"))
@@ -454,6 +458,7 @@ class Service:
             return
         self._starting = True
         self._start_cfg = cmd.cfg
+        self._downloads.set_config(None)
         self._set_status(ServiceStatus.STARTING, Level.WARN)
         self._stop_health(wait=True)
         self._publish()
@@ -581,6 +586,7 @@ class Service:
             self._log(f"已启动：{st.display} · {st.url}{tag}")
         if self._manager.failed_states():
             self._log(self._manager.failures_text())
+        self._downloads.set_config(cfg)
         self._start_health(cfg)
         self._publish()
         self._outbound.emit(StateChanged("started"))
@@ -590,6 +596,7 @@ class Service:
     def _do_stop(self) -> None:
         self._starting = False
         self._start_cfg = None
+        self._downloads.set_config(None)
         self._set_status(ServiceStatus.STOPPING, Level.WARN)
         self._publish()
         self._outbound.emit(StateChanged("stopping"))
@@ -604,6 +611,7 @@ class Service:
     def _do_shutdown(self) -> None:
         self._starting = False
         self._start_cfg = None
+        self._downloads.set_config(None)
         try:
             self._stop_health(wait=True)
             self._manager.stop()
