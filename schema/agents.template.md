@@ -1,6 +1,6 @@
 # AGENTS.md · dufs-gui 项目规则
 
-> 📌 **文档基线**：2026-12-23 —— 下载/上传完成日志与彩色提示、高级设置精简及死代码清理（v1.8.11）
+> 📌 **文档基线**：2026-12-23 —— 下载/上传完成日志、隐藏成功页面 GET 原始日志与彩色提示（v1.8.12）
 > 更新文档/代码后请更新此行（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 >
 > 本文件由 `tools/repo-kit/generate.py` 从 [`schema/agents.template.md`](schema/agents.template.md)
@@ -59,6 +59,7 @@
     不提供字节数/完成事件/实时连接数；`core/downloads.py` 从成功的 GET 文件/`?zip` 与 PUT/PATCH 文件访问日志分别生成
     「下载完成 / 上传完成：路径（来自 IP） · 当前无下载/上传 / 还有 N 个在下载/上传」，并在文档中如实注明限制。
     日志配色由 `ui/layout.py` 的 `download`（`DARK["accent"]`）/`upload`（`DARK["ok"]`）标签与 `app.py::_log_line_tag` 控制。
+    未转成下载提示的成功 GET 原始访问行（目录页/静态资源/hash/search）应隐藏，避免刷屏；失败请求（4xx/5xx）保留。
 
 ## 约定
 

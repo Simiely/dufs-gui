@@ -32,7 +32,7 @@ related: []
 | C-10 | 高级设置弹窗骨架 | `ui/advanced.py` | 16px 外边距、卡片分组、可滚动、固定深色、统一关闭清理 |
 | C-11 | 网页外观（标题 / 图标） | `app.py`、`ui/advanced.py` | 标题最长 48 字符；只改网页标签不改窗口标题；图标限 .ico/留空默认 |
 | C-12 | 网页端能力 | `core/config.py`、`ui/advanced.py` | 上传/删除/搜索/打包/符号链接/CORS/美化界面；隐藏规则/渲染模式已移除 |
-| C-13 | 下载/上传完成日志 | `core/downloads.py`、`core/service.py`、`app.py`、`ui/layout.py` | 解析成功的 GET 文件/`?zip` 与 PUT/PATCH 上传日志，分别输出下载/上传完成、当前无下载/上传、还有 N 个在下载/上传；下载蓝色、上传绿色；dufs 只在开始响应时写日志，非字节级完成校验 |
+| C-13 | 下载/上传完成日志 | `core/downloads.py`、`core/service.py`、`app.py`、`ui/layout.py` | 解析成功的 GET 文件/`?zip` 与 PUT/PATCH 上传日志，分别输出下载/上传完成、当前无下载/上传、还有 N 个在下载/上传；下载蓝色、上传绿色；成功目录页/静态资源/hash/search GET 原始行隐藏，失败请求保留；非字节级完成校验 |
 | C-14 | HTTPS 与访问口令 | `core/config.py`、`ui/advanced.py` | 证书/私钥同时有效才启用 HTTPS；口令参数日志脱敏 |
 | C-15 | 网页皮肤与 dufs 程序 | `app.py`、`core/dufsbin.py`、`core/webtweak.py`、`core/service.py`、`core/launch.py` | 校验 assets 与文件校验和；dufs 路径选择同步/异步接管 |
 | C-16 | 启动前纯校验与提交 | `core/config.py`、`app.py` | UI 线程只做内存校验与提交命令，不做网络/磁盘重活 |
