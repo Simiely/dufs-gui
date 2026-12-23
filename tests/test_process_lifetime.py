@@ -153,60 +153,59 @@ class ProcessLifetimeTest(unittest.TestCase):
 
 
 class LogQueuePressureTest(unittest.TestCase):
-    """S-15 回归：队列打满时丢诊断行、控制事件不丢（防内存无界增长）。"""
+    """S-15 回归：日志队列打满时不阻塞、丢诊断行并计数，控制事件绝不丢。"""
 
-    def test_emit_log_drops_when_full_and_notes_after_recovery(self):
-        import queue
-
+    def test_emit_log_drops_when_full_and_counts(self):
+        from core.events import EventBus
         from core.server import DufsProcess
 
-        q: "queue.Queue" = queue.Queue(maxsize=3)
-        proc = DufsProcess(q, prefix="[t] ")
-        for i in range(5):          # 3 行进队列，2 行被丢弃
+        bus = EventBus(log_maxsize=3)
+        proc = DufsProcess(bus, prefix="[t] ")
+        for i in range(5):          # 3 行进队列，2 行被丢
             proc._emit_log(f"line {i}")
-        self.assertGreaterEqual(proc._dropped, 1, "打满后应计数丢弃")
+        self.assertEqual(bus.take_dropped(), 2, "打满后应计数丢弃")
         delivered = []
         while True:
-            try:
-                delivered.append(q.get_nowait())
-            except queue.Empty:
+            line = bus.get_log_nowait()
+            if line is None:
                 break
-        self.assertEqual([k for k, _ in delivered], ["log"] * 3)
+            delivered.append(line)
+        self.assertEqual(delivered, ["line 0", "line 1", "line 2"])
+        self.assertEqual(bus.take_dropped(), 0, "取走后计数应清零")
 
         proc._emit_log("恢复后的一行")
-        self.assertEqual(proc._dropped, 0, "恢复后计数应清零")
-        note = q.get_nowait()[1]
-        self.assertIn("丢弃", note, "恢复后应补一条丢弃说明")
+        self.assertEqual(bus.get_log_nowait(), "恢复后的一行")
 
     def test_recent_keeps_lines_even_when_queue_full(self):
         """失败定位依赖的 recent 队列独立于投递，队列打满丢弃不影响它。"""
         import io
-        import queue
 
+        from core.events import EventBus, ProcessExited
         from core.server import DufsProcess
 
-        q: "queue.Queue" = queue.Queue(maxsize=1)
-        proc = DufsProcess(q)
-        recorded: list = []
-        proc._emit_event = lambda kind, payload: recorded.append((kind, payload))
+        bus = EventBus(log_maxsize=1)
+        proc = DufsProcess(bus)
         proc._pump(io.StringIO("line 0\nline 1\nline 2\nline 3\n"))
         self.assertIn("line 3", proc.recent_output(4))
-        self.assertEqual(recorded, [("exit", "")])
+        event = bus.get_control_nowait()
+        self.assertIsInstance(event, ProcessExited)
+        self.assertEqual(event.bind, "")
+        self.assertGreaterEqual(bus.take_dropped(), 1)
 
-    def test_emit_event_delivered_after_drain(self):
-        """exit/start_done 这类控制事件用阻塞投递，排空后必达。"""
-        import queue
-
+    def test_exit_delivered_even_when_log_queue_full(self):
+        """日志通道灌满时，进程退出事件仍必须 100% 送达。"""
+        from core.events import EventBus, ProcessExited
         from core.server import DufsProcess
 
-        q: "queue.Queue" = queue.Queue(maxsize=1)
-        proc = DufsProcess(q)
-        proc._emit_log("占用一行")          # 打满，诊断行被丢
-        proc._emit_log("再丢一行")
-        q.get_nowait()                      # 模拟主线程消费，腾出空间
-        proc._emit_event("exit", "127.0.0.1")
-        kind, payload = q.get_nowait()
-        self.assertEqual((kind, payload), ("exit", "127.0.0.1"))
+        bus = EventBus(log_maxsize=1)
+        proc = DufsProcess(bus, tag="127.0.0.1")
+        bus.log("占用一行")
+        bus.log("再丢一行")
+        self.assertGreaterEqual(bus.take_dropped(), 1)
+        proc.bus.emit(ProcessExited(proc.tag))
+        event = bus.get_nowait()
+        self.assertIsInstance(event, ProcessExited)
+        self.assertEqual(event.bind, "127.0.0.1")
 
 
 if __name__ == "__main__":

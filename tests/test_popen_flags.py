@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import os
-import queue
 import subprocess
 import sys
 import unittest
@@ -15,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from core import server  # noqa: E402
+from core.events import EventBus  # noqa: E402
 
 CREATE_NO_WINDOW = 0x08000000
 
@@ -50,11 +50,10 @@ class _FakeJob:
 @unittest.skipUnless(os.name == "nt", "仅 Windows 需要控制台抑制参数")
 class PopenFlagsTest(unittest.TestCase):
     def test_start_hides_console_and_pipes_output(self):
-        q: queue.Queue = queue.Queue()
         with mock.patch.object(server.subprocess, "Popen",
                                return_value=_FakeProc()) as popen, \
                 mock.patch.object(server, "_clean_child_env", return_value=None):
-            proc = server.DufsProcess(q, job=_FakeJob())
+            proc = server.DufsProcess(EventBus(), job=_FakeJob())
             proc.start("C:/fake/dufs.exe", ["--port", "5099"])
         kwargs = popen.call_args.kwargs
         self.assertTrue(kwargs["creationflags"] & CREATE_NO_WINDOW)

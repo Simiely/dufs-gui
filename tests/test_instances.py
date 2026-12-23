@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import queue
 import sys
 import tempfile
 import threading
@@ -15,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from core.config import ServerConfig  # noqa: E402
+from core.events import EventBus, Log  # noqa: E402
 from core.instances import InstanceManager  # noqa: E402
 from core.launch import build_launch_plans  # noqa: E402
 
@@ -22,8 +22,8 @@ from core.launch import build_launch_plans  # noqa: E402
 class FakeDufsProcess:
     fail_binds: set[str] = set()
 
-    def __init__(self, log_queue, job=None, prefix="", tag=""):
-        self.log_queue = log_queue
+    def __init__(self, bus, job=None, prefix="", tag=""):
+        self.bus = bus
         self.tag = tag
         self.prefix = prefix
         self.running = False
@@ -58,12 +58,23 @@ class InstanceManagerTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def _manager(self, fake):
-        manager = InstanceManager(queue.Queue())
+        manager = InstanceManager(EventBus())
         patcher = mock.patch("core.instances.DufsProcess", fake)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.addCleanup(manager.stop)
         return manager
+
+    @staticmethod
+    def _logs(manager):
+        logs = []
+        while True:
+            event = manager.bus.get_nowait()
+            if event is None:
+                break
+            if isinstance(event, Log):
+                logs.append(event.text)
+        return logs
 
     def test_all_binds_start_and_stop_together(self):
         fake = type("Fake", (FakeDufsProcess,), {"fail_binds": set()})
@@ -140,11 +151,7 @@ class InstanceManagerTest(unittest.TestCase):
         self.assertIsNone(state.process, "端口被占的地址不应为重试再拉起进程")
         self.assertIn("1 个失败", summary)
 
-        logs = []
-        while not manager.log_queue.empty():
-            kind, payload = manager.log_queue.get_nowait()
-            if kind == "log":
-                logs.append(payload)
+        logs = self._logs(manager)
         self.assertFalse([line for line in logs if "重试" in line],
                          "端口冲突不应出现「尝试不带网页皮肤重试」")
 
@@ -167,11 +174,7 @@ class InstanceManagerTest(unittest.TestCase):
             self.assertFalse(state.retry_skin)
             self.assertIn("拒绝访问", state.detail)
 
-        logs = []
-        while not manager.log_queue.empty():
-            kind, payload = manager.log_queue.get_nowait()
-            if kind == "log":
-                logs.append(payload)
+        logs = self._logs(manager)
         self.assertFalse([line for line in logs if "重试" in line],
                          "spawn 失败不应触发皮肤降级重试")
 
@@ -182,13 +185,9 @@ class InstanceManagerTest(unittest.TestCase):
         summary = manager.start(sys.executable, self.group.plans, self.labels)
         self.assertIn("2 个中 1 个已启动", summary)
 
-        logs = []
-        while not manager.log_queue.empty():
-            kind, payload = manager.log_queue.get_nowait()
-            if kind == "log":
-                logs.append(payload)
+        logs = self._logs(manager)
         self.assertFalse([line for line in logs if "个中" in line],
-                         "汇总行由 _on_start_done 统一记，manager 不应再记一次")
+                         "汇总行由界面层统一记，manager 不应再记一次")
 
     def test_stop_during_start_cancels_remaining_spawns(self):
         """启动途中点停止：剩余地址不再拉起进程，避免留下没人管的子进程。"""
@@ -259,7 +258,7 @@ class InstanceManagerTest(unittest.TestCase):
         holder.listen(1)
         self.addCleanup(holder.close)
 
-        proc = DufsProcess(queue.Queue())
+        proc = DufsProcess(EventBus())
         proc.proc = DyingProc()
         self.assertFalse(proc.wait_ready(port, "127.0.0.1", timeout=2.0),
                          "子进程在落定窗口内退出时不得因为端口可连就判就绪")

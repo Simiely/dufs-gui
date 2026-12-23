@@ -6,52 +6,22 @@
 
 from __future__ import annotations
 
-import queue
 import threading
 import traceback
 from dataclasses import dataclass, replace
-from typing import Callable, Union
+from typing import Callable
 
 from . import dufsbin, webtweak
 from .config import ServerConfig, config_file
 from .dufsbin import webui_dir
+from .events import (EventBus, HealthChanged, Log, ProcessExited,
+                     ServiceEvent, StartFinished, StateChanged)
 from .instances import InstanceManager, InstanceState
 from .launch import build_launch_plans
 from .runtime import DufsRuntime
 
 #: 单次启动等待每个地址就绪的最长时间（多地址并行，不叠加）
 START_WAIT = 8.0
-
-
-# ---------------- 类型化事件与快照 ----------------
-@dataclass(frozen=True)
-class Log:
-    text: str
-
-
-@dataclass(frozen=True)
-class StateChanged:
-    reason: str = ""
-
-
-@dataclass(frozen=True)
-class HealthChanged:
-    bind: str
-    ok: bool
-    detail: str
-
-
-@dataclass(frozen=True)
-class StartFinished:
-    summary: str
-
-
-@dataclass(frozen=True)
-class ProcessExited:
-    bind: str
-
-
-ServiceEvent = Union[Log, StateChanged, HealthChanged, StartFinished, ProcessExited]
 
 
 @dataclass(frozen=True)
@@ -78,13 +48,13 @@ class Hooks:
 class Service:
     """无界面服务：生命周期与事件泵。只在主线程调用 start/stop/drain。"""
 
-    def __init__(self, log_queue=None, wait: float = START_WAIT,
+    def __init__(self, bus: EventBus | None = None, wait: float = START_WAIT,
                  health_factory: Callable | None = None) -> None:
-        #: 与 DufsProcess/HealthMonitor 共用的事件队列；有界防止高并发日志涨内存
-        self.log_queue: queue.Queue = log_queue or queue.Queue(maxsize=4000)
+        #: 与 DufsProcess/HealthMonitor 共用的双通道事件总线
+        self.bus = bus or EventBus()
         self.runtime = DufsRuntime()
         self.runtime.locate()
-        self.manager = InstanceManager(self.log_queue)
+        self.manager = InstanceManager(self.bus)
         self._wait = wait
         self._health_factory = health_factory
         self._healths: list[tuple[str, object]] = []
@@ -124,7 +94,7 @@ class Service:
         self._level = level
 
     def _log(self, line: str) -> None:
-        self.log_queue.put(("log", line))
+        self.bus.emit(Log(line))
 
     def skin_dir(self, cfg: ServerConfig) -> str:
         """本次生效的网页皮肤目录：外部指定优先，否则用内置。"""
@@ -216,7 +186,7 @@ class Service:
             summary = self.manager.start(binary, plans, labels, wait=self._wait)
         except Exception as e:  # noqa: BLE001 - 线程里的异常会静默消失
             summary = f"启动异常：{type(e).__name__}: {e}"
-        self.log_queue.put(("start_done", summary))
+        self.bus.emit(StartFinished(summary))
 
     # ---------------- 停止 ----------------
     def stop(self, silent: bool = False) -> None:
@@ -245,8 +215,8 @@ class Service:
             url = cfg.health_url(bind=st.bind)
             bind = st.bind
 
-            def emit(kind, detail, b=bind):
-                self.log_queue.put((kind, f"{b}|{detail}"))
+            def emit(ok, detail, b=bind):
+                self.bus.emit(HealthChanged(b, ok, detail))
 
             monitor = factory(lambda u=url: u, emit)
             monitor.start()
@@ -271,35 +241,37 @@ class Service:
             return []
         events: list[ServiceEvent] = []
         budget = max_events
-        try:
-            while budget > 0:
-                kind, payload = self.log_queue.get_nowait()
-                budget -= 1
+        while budget > 0:
+            event = self.bus.get_nowait()
+            if event is None:
+                break
+            budget -= 1
+            try:
+                self._dispatch(event, events)
+            except Exception as e:  # noqa: BLE001
+                events.append(Log(
+                    f"事件处理失败（{type(event).__name__}）："
+                    f"{type(e).__name__}: {e}"))
                 try:
-                    self._dispatch(kind, payload, events)
-                except Exception as e:  # noqa: BLE001
-                    events.append(Log(
-                        f"事件处理失败（{kind}）：{type(e).__name__}: {e}"))
-                    try:
-                        from . import crashlog
-                        crashlog.write_report("队列事件处理失败",
-                                              traceback.format_exc())
-                    except Exception:  # noqa: BLE001
-                        pass
-        except queue.Empty:
-            pass
+                    from . import crashlog
+                    crashlog.write_report("队列事件处理失败",
+                                          traceback.format_exc())
+                except Exception:  # noqa: BLE001
+                    pass
+        dropped = self.bus.take_dropped()
+        if dropped:
+            events.append(Log(f"（日志过载，已丢弃 {dropped} 行）"))
         return events
 
-    def _dispatch(self, kind: str, payload, events: list[ServiceEvent]) -> None:
-        if kind == "log":
-            events.append(Log(str(payload)))
-        elif kind in ("health_ok", "health_fail"):
-            bind, _, detail = str(payload).partition("|")
-            self._on_health(kind == "health_ok", bind, detail or str(payload), events)
-        elif kind == "exit":
-            self._on_instance_exit(str(payload or ""), events)
-        elif kind == "start_done":
-            self._on_start_done(str(payload or ""), events)
+    def _dispatch(self, event, events: list[ServiceEvent]) -> None:
+        if isinstance(event, Log):
+            events.append(event)
+        elif isinstance(event, HealthChanged):
+            self._on_health(event.ok, event.bind, event.detail, events)
+        elif isinstance(event, ProcessExited):
+            self._on_instance_exit(event.bind, events)
+        elif isinstance(event, StartFinished):
+            self._on_start_done(event.summary, events)
 
     def _on_start_done(self, summary: str, events: list[ServiceEvent]) -> None:
         if not self._starting:

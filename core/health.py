@@ -11,7 +11,6 @@ Tk 主线程的 after 轮询里完成。
 from __future__ import annotations
 
 import http.client
-import queue
 import ssl
 import threading
 import time
@@ -76,17 +75,17 @@ def probe_once(url: str, timeout: float = DEFAULT_TIMEOUT) -> HealthResult:
 
 
 class HealthMonitor:
-    """后台周期探测；只向外部队列发事件，不直接接触 Tk 控件。
+    """后台周期探测；只通过回调发事件，不直接接触 Tk 控件。
 
-    事件：
-      - ``health_ok``：从“无响应”恢复，或首次健康时（只发一次）
-      - ``health_fail``：连续失败达到阈值，且当前仍被认为是健康的
+    回调 ``emit(ok, detail)``：
+      - ``ok=True``：从「无响应」恢复（首次健康不重复发）
+      - ``ok=False``：连续失败达到阈值，且当前仍被认为是健康的
     """
 
     def __init__(
         self,
         url_getter: Callable[[], str],
-        emit: Callable[[str, str], None],
+        emit: Callable[[bool, str], None],
         interval: float = DEFAULT_INTERVAL,
         timeout: float = DEFAULT_TIMEOUT,
         failure_threshold: int = DEFAULT_FAILURE_THRESHOLD,
@@ -128,18 +127,18 @@ class HealthMonitor:
             t.join(timeout=timeout)
         self._thread = None
 
-    def evaluate(self, ok: bool, detail: str) -> tuple[str, str] | None:
-        """状态机：连续失败达到阈值才发 health_fail；一次成功即恢复。"""
+    def evaluate(self, ok: bool, detail: str) -> tuple[bool, str] | None:
+        """状态机：连续失败达到阈值才上报失败；一次成功即恢复。"""
         if ok:
             self._failures = 0
             if not self._healthy:
                 self._healthy = True
-                return ("health_ok", detail)
+                return (True, detail)
             return None
         self._failures += 1
         if self._healthy and self._failures >= self.failure_threshold:
             self._healthy = False
-            return ("health_fail", detail)
+            return (False, detail)
         return None
 
     def _run(self, stop_event: threading.Event) -> None:
@@ -157,6 +156,6 @@ class HealthMonitor:
             if event:
                 try:
                     self.emit(*event)
-                except queue.Full:
+                except Exception:  # noqa: BLE001 - 回调异常不能拖死探测线程
                     pass
             stop_event.wait(self.interval)

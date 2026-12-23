@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import os
-import queue
 import subprocess
 import sys
 import threading
 from collections import deque
 from typing import IO
+
+from .events import EventBus, ProcessExited
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -224,9 +225,9 @@ class DufsProcess:
     #: （日志区消费完就没了，失败时需要回溯）
     RECENT_MAX = 60
 
-    def __init__(self, log_queue: queue.Queue, job: _WinJob | None = None,
+    def __init__(self, bus: EventBus, job: _WinJob | None = None,
                  prefix: str = "", tag: str = ""):
-        self.log_queue = log_queue
+        self.bus = bus
         self.proc: subprocess.Popen | None = None
         self._reader: threading.Thread | None = None
         self._job: _WinJob | None = None
@@ -235,35 +236,13 @@ class DufsProcess:
         self.prefix = prefix
         self.tag = tag
         self.recent: deque[str] = deque(maxlen=self.RECENT_MAX)
-        #: 队列打满时被丢弃的诊断行数；恢复后补一条说明
-        self._dropped = 0
 
     def _emit_log(self, line: str) -> None:
-        """投递一行诊断日志。
+        """投递一行诊断日志：走有界日志通道，满了丢弃不影响功能。
 
-        队列有界（防内存无界增长），打满时**直接丢弃诊断行**：dufs 在高频
-        请求下每请求一行日志，消费端 150ms 一拍，极端情况下生产远快于消费。
-        丢日志不影响功能——失败定位用的 recent 队列独立维护，始终完整。
+        失败定位用的 recent 队列独立维护，始终完整。
         """
-        try:
-            if self._dropped:
-                self.log_queue.put_nowait(
-                    ("log", f"{self.prefix}（队列过载，已丢弃 {self._dropped} 行日志）"))
-                self._dropped = 0
-            self.log_queue.put_nowait(("log", line))
-        except queue.Full:
-            self._dropped += 1
-
-    def _emit_event(self, kind: str, payload: str) -> None:
-        """投递控制事件（exit 等）：宁可短暂阻塞也不能丢，超时再放弃。
-
-        放弃只发生在主线程长时间不消费（多半是正在退出）的场景，
-        此时界面状态已无意义。
-        """
-        try:
-            self.log_queue.put((kind, payload), timeout=2.0)
-        except queue.Full:
-            pass
+        self.bus.log(line)
 
     def recent_output(self, limit: int = 20) -> str:
         """返回最近若干行输出（启动失败时展示给用户）。"""
@@ -397,7 +376,7 @@ class DufsProcess:
                 stream.close()
             except OSError:
                 pass
-            self._emit_event("exit", self.tag)
+            self.bus.emit(ProcessExited(self.tag))
 
     def _close_job(self) -> None:
         if self._job is not None:

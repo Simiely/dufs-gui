@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import queue
 import sys
 import time
 from pathlib import Path
@@ -14,12 +13,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from core.events import EventBus  # noqa: E402
 from core.server import DufsProcess  # noqa: E402
 
 
 def main() -> None:
     pid_file = Path(sys.argv[1])
-    proc = DufsProcess(queue.Queue())
+    proc = DufsProcess(EventBus())
     child_code = "import time\nwhile True:\n    time.sleep(1)"
     proc.start(sys.executable, ["-c", child_code])
     # 原子写，避免测试读到空文件

@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Callable
 
+from .events import EventBus, Log
 from .launch import LaunchPlan, summarize_start_results
 from .netutil import port_in_use
 from .server import DufsProcess, _WinJob
@@ -52,8 +53,8 @@ class InstanceState:
 class InstanceManager:
     """一次操作启停全部地址，并保留每个地址的状态与失败原因。"""
 
-    def __init__(self, log_queue) -> None:
-        self.log_queue = log_queue
+    def __init__(self, bus: EventBus) -> None:
+        self.bus = bus
         self.states: list[InstanceState] = []
         self.last_summary = ""
         #: 主线程在启动过程中点了停止/关窗：后台线程据此不再拉起新进程
@@ -130,7 +131,7 @@ class InstanceManager:
                 # 只影响该地址：不启动这一项，其他地址继续
                 st.status, st.detail = "失败", f"端口 {st.port} 已被占用"
                 st.retry_skin = False      # 换皮肤解决不了端口冲突
-                self.log_queue.put(("log", f"[{st.display}] 端口 {st.port} 已被占用，跳过"))
+                self.bus.emit(Log(f"[{st.display}] 端口 {st.port} 已被占用，跳过"))
                 continue
             if self._stopping:
                 # 探测期间主线程可能已经点了停止（probe 也要时间），再确认一次
@@ -164,7 +165,7 @@ class InstanceManager:
                args: tuple[str, ...] | None = None) -> bool:
         assert st.plan is not None
         st.process = DufsProcess(
-            self.log_queue, job=self._job,
+            self.bus, job=self._job,
             prefix=f"[{st.display}] ", tag=st.bind)
         try:
             st.process.start(binary, list(args or st.plan.args))
@@ -172,7 +173,7 @@ class InstanceManager:
             st.status, st.detail = "失败", f"启动失败：{e}"
             # 进程根本没起来（exe 缺失/无执行权限/路径非法）：换皮肤救不了，不要重试
             st.retry_skin = False
-            self.log_queue.put(("log", f"[{st.display}] 启动失败：{e}"))
+            self.bus.emit(Log(f"[{st.display}] 启动失败：{e}"))
             return False
         st.status, st.detail = "启动中", ""
         return True
@@ -219,7 +220,7 @@ class InstanceManager:
         assert st.plan is not None
         if st.process is not None:
             st.process.stop()
-        self.log_queue.put(("log", f"[{st.display}] 首次启动未就绪，尝试不带网页皮肤重试…"))
+        self.bus.emit(Log(f"[{st.display}] 首次启动未就绪，尝试不带网页皮肤重试…"))
         if not self._spawn(st, binary, st.plan.fallback_args):
             return
         ready = st.process.wait_ready(st.port, st.plan.host_check, wait) \
@@ -228,7 +229,7 @@ class InstanceManager:
             st.status = "运行中"
             st.degraded = True
             st.detail = "已降级：本次未使用自定义网页皮肤"
-            self.log_queue.put(("log", f"[{st.display}] 已不带皮肤启动成功（本次临时降级）"))
+            self.bus.emit(Log(f"[{st.display}] 已不带皮肤启动成功（本次临时降级）"))
         else:
             st.status = "失败"
             st.detail = self._failure_reason(st)

@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import os
-import queue
 import sys
 import tempfile
 import threading
@@ -20,9 +19,10 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
 from core.config import ServerConfig  # noqa: E402
+from core.events import (EventBus, HealthChanged, Log, ProcessExited,  # noqa: E402
+                         StartFinished, StateChanged)
 from core.instances import InstanceState  # noqa: E402
-from core.service import (HealthChanged, Hooks, Log, ProcessExited,  # noqa: E402
-                          Service, StartFinished, StateChanged)
+from core.service import Hooks, Service  # noqa: E402
 
 
 class FakeProc:
@@ -129,7 +129,7 @@ class FakeMonitor:
 
 
 def make_service(monitors=None):
-    svc = Service(log_queue=queue.Queue(), wait=5.0,
+    svc = Service(wait=5.0,
                   health_factory=lambda g, e: _new_monitor(monitors, g, e))
     svc.runtime = FakeRuntime()
     svc.manager = FakeManager()
@@ -386,7 +386,7 @@ class ServiceTests(unittest.TestCase):
 
     def test_start_done_ignored_when_not_starting(self):
         svc = make_service()
-        svc.log_queue.put(("start_done", "late"))
+        svc.bus.emit(StartFinished("late"))
         self.assertEqual(svc.drain(), [])
         self.assertEqual(svc.snapshot().status, "未启动")
 
@@ -425,12 +425,12 @@ class ServiceTests(unittest.TestCase):
             status="运行中", process=FakeProc()))
         svc._start_health(self.cfg())
         svc.drain()
-        svc.log_queue.put(("log", "after-shutdown"))
+        svc.bus.emit(Log("after-shutdown"))
         svc.shutdown()
         self.assertTrue(svc.manager.stopped)
         self.assertTrue(monitors[0].stopped)
         self.assertEqual(svc.drain(), [])
-        self.assertEqual(svc.log_queue.get_nowait(), ("log", "after-shutdown"))
+        self.assertEqual(svc.bus.get_nowait(), Log("after-shutdown"))
 
     def test_stop_health_ignores_monitor_errors(self):
         class BadMonitor(FakeMonitor):
@@ -452,7 +452,7 @@ class ServiceTests(unittest.TestCase):
 
     def test_health_fail_transitions_to_unresponsive(self):
         svc = self._running_service()
-        svc.log_queue.put(("health_fail", "127.0.0.1|timed out"))
+        svc.bus.emit(HealthChanged("127.0.0.1", False, "timed out"))
         events = svc.drain()
         st = svc.manager.states[0]
         self.assertEqual(st.status, "无响应")
@@ -471,14 +471,14 @@ class ServiceTests(unittest.TestCase):
         svc.manager.states.append(InstanceState(
             bind="10.0.0.2", label="", url="http://10.0.0.2:5123/", port=5123,
             status="运行中", process=FakeProc()))
-        svc.log_queue.put(("health_fail", "127.0.0.1|HTTP 500"))
+        svc.bus.emit(HealthChanged("127.0.0.1", False, "HTTP 500"))
         events = svc.drain()
         self.assertEqual(svc.snapshot().status, "部分地址无响应 · 进程仍在")
         self.assertTrue(any("HTTP 500" in e.text for e in events if isinstance(e, Log)))
 
     def test_health_ok_recovers(self):
         svc = self._running_service(status="无响应")
-        svc.log_queue.put(("health_ok", "127.0.0.1|HTTP 200"))
+        svc.bus.emit(HealthChanged("127.0.0.1", True, "HTTP 200"))
         events = svc.drain()
         st = svc.manager.states[0]
         self.assertEqual(st.status, "运行中")
@@ -492,12 +492,12 @@ class ServiceTests(unittest.TestCase):
 
     def test_health_ok_ignored_when_already_running(self):
         svc = self._running_service()
-        svc.log_queue.put(("health_ok", "127.0.0.1|HTTP 200"))
+        svc.bus.emit(HealthChanged("127.0.0.1", True, "HTTP 200"))
         self.assertEqual(svc.drain(), [])
 
     def test_health_fail_ignored_when_not_running(self):
         svc = self._running_service(status="无响应")
-        svc.log_queue.put(("health_fail", "127.0.0.1|HTTP 500"))
+        svc.bus.emit(HealthChanged("127.0.0.1", False, "HTTP 500"))
         self.assertEqual(svc.drain(), [])
 
     def test_health_ignored_without_process_or_alive(self):
@@ -506,22 +506,23 @@ class ServiceTests(unittest.TestCase):
             svc.manager.states.append(InstanceState(
                 bind="127.0.0.1", label="", url="http://127.0.0.1:1/", port=1,
                 status="运行中", process=proc))
-            svc.log_queue.put(("health_fail", "127.0.0.1|x"))
-            svc.log_queue.put(("health_ok", "other|x"))
+            svc.bus.emit(HealthChanged("127.0.0.1", False, "x"))
+            svc.bus.emit(HealthChanged("other", True, "x"))
             self.assertEqual(svc.drain(), [])
 
-    def test_health_payload_without_separator(self):
+    def test_health_event_carries_full_detail(self):
         svc = self._running_service(status="无响应")
-        svc.log_queue.put(("health_ok", "127.0.0.1"))
+        svc.bus.emit(HealthChanged("127.0.0.1", True, "127.0.0.1"))
         events = svc.drain()
         hc = next(e for e in events if isinstance(e, HealthChanged))
+        self.assertEqual(hc.bind, "127.0.0.1")
         self.assertEqual(hc.detail, "127.0.0.1")
 
     # ---------------- 进程退出 ----------------
     def test_instance_exit_marks_exited_and_stops(self):
         svc = self._running_service()
         svc.manager.states[0].process.running = False
-        svc.log_queue.put(("exit", "127.0.0.1"))
+        svc.bus.emit(ProcessExited("127.0.0.1"))
         events = svc.drain()
         st = svc.manager.states[0]
         self.assertEqual(st.status, "已退出")
@@ -538,7 +539,7 @@ class ServiceTests(unittest.TestCase):
         svc = self._running_service()
         svc._starting = True
         svc.manager.states[0].process.running = False
-        svc.log_queue.put(("exit", "127.0.0.1"))
+        svc.bus.emit(ProcessExited("127.0.0.1"))
         events = svc.drain()
         self.assertEqual(svc.manager.states[0].status, "已退出")
         self.assertTrue(any(isinstance(e, ProcessExited) for e in events))
@@ -549,14 +550,14 @@ class ServiceTests(unittest.TestCase):
         for status in ("启动中", "已停止"):
             svc = self._running_service(status=status)
             svc.manager.states[0].process.running = False
-            svc.log_queue.put(("exit", "127.0.0.1"))
+            svc.bus.emit(ProcessExited("127.0.0.1"))
             self.assertEqual(svc.drain(), [])
             self.assertEqual(svc.manager.states[0].status, status)
 
     def test_instance_exit_failed_keeps_reason(self):
         svc = self._running_service(status="失败")
         svc.manager.states[0].process.running = False
-        svc.log_queue.put(("exit", "127.0.0.1"))
+        svc.bus.emit(ProcessExited("127.0.0.1"))
         events = svc.drain()
         self.assertTrue(any(isinstance(e, ProcessExited) for e in events))
         st = svc.manager.states[0]
@@ -569,7 +570,7 @@ class ServiceTests(unittest.TestCase):
         svc.manager.states.append(InstanceState(
             bind="10.0.0.2", label="", url="http://10.0.0.2:5123/", port=5123,
             status="运行中", process=FakeProc()))
-        svc.log_queue.put(("exit", "127.0.0.1"))
+        svc.bus.emit(ProcessExited("127.0.0.1"))
         events = svc.drain()
         self.assertEqual(svc.snapshot().status, "2 个中 1 个已启动")
         self.assertEqual(svc.snapshot().level, "warn")
@@ -578,20 +579,20 @@ class ServiceTests(unittest.TestCase):
 
     def test_instance_exit_ignored_when_process_still_running(self):
         svc = self._running_service()
-        svc.log_queue.put(("exit", "127.0.0.1"))
+        svc.bus.emit(ProcessExited("127.0.0.1"))
         self.assertEqual(svc.drain(), [])
         self.assertEqual(svc.manager.states[0].status, "运行中")
 
     def test_instance_exit_unknown_bind_ignored(self):
         svc = self._running_service()
-        svc.log_queue.put(("exit", "unknown"))
+        svc.bus.emit(ProcessExited("unknown"))
         self.assertEqual(svc.drain(), [])
 
     # ---------------- 事件泵 ----------------
     def test_drain_respects_budget(self):
         svc = make_service()
         for i in range(8):
-            svc.log_queue.put(("log", f"line-{i}"))
+            svc.bus.emit(Log(f"line-{i}"))
         first = svc.drain(3)
         self.assertEqual([e.text for e in first], ["line-0", "line-1", "line-2"])
         rest = svc.drain(100)
@@ -599,29 +600,29 @@ class ServiceTests(unittest.TestCase):
 
     def test_drain_isolates_handler_errors(self):
         svc = make_service()
-        svc.log_queue.put(("log", "one"))
-        svc.log_queue.put(("log", "two"))
+        svc.bus.emit(Log("one"))
+        svc.bus.emit(Log("two"))
         calls = {"n": 0}
         orig = svc._dispatch
 
-        def flaky(kind, payload, events):
+        def flaky(event, events):
             calls["n"] += 1
             if calls["n"] == 1:
                 raise ValueError("bad event")
-            orig(kind, payload, events)
+            orig(event, events)
 
         svc._dispatch = flaky
         with mock.patch("core.crashlog.write_report") as written:
             events = svc.drain()
         self.assertTrue(written.called)
-        self.assertTrue(any(isinstance(e, Log) and "事件处理失败（log）："
+        self.assertTrue(any(isinstance(e, Log) and "事件处理失败（Log）："
                             and "ValueError: bad event" in e.text for e in events))
         self.assertIn(Log("two"), events)
-        self.assertEqual(svc.log_queue.qsize(), 0)
+        self.assertIsNone(svc.bus.get_nowait())
 
     def test_drain_unknown_event_ignored(self):
         svc = make_service()
-        svc.log_queue.put(("weird", "x"))
+        svc.bus.emit(StateChanged("weird"))
         self.assertEqual(svc.drain(), [])
 
     def test_start_health_logs_and_multiple_monitors(self):
@@ -723,7 +724,7 @@ class StopOrderTest(unittest.TestCase):
             def stop(self):
                 order.append("proc")
 
-        mgr = instances.InstanceManager(queue.Queue())
+        mgr = instances.InstanceManager(EventBus())
         mgr._job = Job()
         mgr.states = [instances.InstanceState(
             bind="127.0.0.1", label="", url="http://127.0.0.1:1/", port=1,

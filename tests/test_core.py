@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import os
-import queue
 import socket
 import struct
 import tempfile
@@ -56,6 +55,7 @@ def png_pixels(data: bytes):
 
 import core as core_pkg  # noqa: E402
 from core import crashlog, dufsbin, server, webtweak  # noqa: E402
+from core.events import EventBus  # noqa: E402
 from core.dufsbin import verify_assets_dir, webui_dir  # noqa: E402
 from core.config import (CONFIG_VERSION, AppConfig, ServerConfig,
                          is_loopback_bind, load_config, normalize_prefix,
@@ -1075,7 +1075,7 @@ class WaitReadyTest(unittest.TestCase):
     def test_exited_process_returns_false_fast(self):
         import time
 
-        proc = server.DufsProcess(queue.Queue())
+        proc = server.DufsProcess(EventBus())
 
         class Dead:
             def poll(self):
@@ -1087,8 +1087,7 @@ class WaitReadyTest(unittest.TestCase):
         self.assertLess(time.time() - t0, 2, "进程已退出却仍在空等超时")
 
     def test_recent_output_captured(self):
-        q = queue.Queue()
-        proc = server.DufsProcess(q)
+        proc = server.DufsProcess(EventBus())
         proc.recent.append("line1")
         proc.recent.append("line2")
         self.assertIn("line2", proc.recent_output())
@@ -1098,19 +1097,17 @@ class WaitReadyTest(unittest.TestCase):
         """健康检查每 2 秒一次，dufs 会打一行 INFO；不能刷进日志区。"""
         import io
 
-        q = queue.Queue()
-        proc = server.DufsProcess(q, prefix="[x] ", tag="127.0.0.1")
+        bus = EventBus()
+        proc = server.DufsProcess(bus, prefix="[x] ", tag="127.0.0.1")
         proc._pump(io.StringIO(
             'INFO - 127.0.0.1 "HEAD /__dufs__/health" 200\n'
             'INFO - 127.0.0.1 "GET /" 200\n'))
         logs = []
         while True:
-            try:
-                kind, payload = q.get_nowait()
-            except queue.Empty:
+            line = bus.get_log_nowait()
+            if line is None:
                 break
-            if kind == "log":
-                logs.append(payload)
+            logs.append(line)
         self.assertTrue(any('GET /' in line for line in logs))
         self.assertFalse(any("health" in line for line in logs))
         self.assertFalse(any("health" in line for line in proc.recent))

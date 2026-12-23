@@ -55,10 +55,10 @@ class MonitorStateTest(unittest.TestCase):
         self.assertIsNone(m.evaluate(False, "fail1"))
         self.assertIsNone(m.evaluate(False, "fail2"))
         event = m.evaluate(False, "fail3")
-        self.assertEqual(event, ("health_fail", "fail3"))
+        self.assertEqual(event, (False, "fail3"))
         self.assertIsNone(m.evaluate(False, "fail4"))
         event = m.evaluate(True, "ok")
-        self.assertEqual(event, ("health_ok", "ok"))
+        self.assertEqual(event, (True, "ok"))
         self.assertIsNone(m.evaluate(True, "ok"))
 
     def test_monitor_emits_thread_events(self):
@@ -71,7 +71,7 @@ class MonitorStateTest(unittest.TestCase):
             return HealthResult(ok, "ok" if ok else "timeout", 1.0)
 
         m = HealthMonitor(lambda: "http://127.0.0.1:1/x",
-                          lambda kind, detail: events.put((kind, detail)),
+                          lambda ok, detail: events.put((ok, detail)),
                           interval=0.01, timeout=0.1, failure_threshold=3,
                           probe=fake_probe)
         m.start()
@@ -80,8 +80,8 @@ class MonitorStateTest(unittest.TestCase):
             second = events.get(timeout=1)
         finally:
             m.stop()
-        self.assertEqual(first[0], "health_fail")
-        self.assertEqual(second[0], "health_ok")
+        self.assertFalse(first[0])
+        self.assertTrue(second[0])
 
     def test_start_returns_before_slow_probe_finishes(self):
         entered = threading.Event()
