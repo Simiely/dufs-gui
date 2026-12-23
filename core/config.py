@@ -417,6 +417,9 @@ class AppConfig:
         current = raw_current if isinstance(raw_current, str) else ""
         if raw_current is not None and not isinstance(raw_current, str):
             notes.append("current 类型无效，已忽略")
+        if current and current not in profiles:
+            notes.append(f"当前方案「{current}」不存在，已清空选择")
+            current = ""
 
         raw_recent = data.get("recent_paths")
         if raw_recent is not None:
