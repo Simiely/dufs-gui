@@ -3,6 +3,16 @@
 本项目版本格式：`主版本.次版本.修订`，按版本倒序分节。
 版本号唯一定义在 [`core/__init__.py`](core/__init__.py) 的 `APP_VERSION`，界面标题与打包产物名均从它派生，不要在多处改。
 
+## [1.8.15] - 2026-12-23
+
+- **修复 v1.8.14 发布包**：GitHub release 用 Python 3.14 最新版（Tk 9.0）构建的 onedir 包缺少
+  `_tcl_data`/`_tk_data`，`--selftest` 只打印「缺失」仍退出 0，部署后无法启动 GUI；release 与 build-check
+  固定 Python 3.12（官方安装包 Tk 8.6），并重新发布 v1.8.15 资产与 app-releases 清单。
+- **自检硬门禁**：`core/crashlog.py::selftest_problems` + `main.py --selftest` 在冻结态缺 Tcl/Tk 数据时输出
+  `SELFTEST-FAIL` 并退出 1；CI/release 同时断言 `tcl : 存在` / `tk : 存在`，杜绝残包发布。
+- **测试/文档**：新增 selftest 缺失/通过回归用例；同步 README、知识总结、打包与供应链、方案记录/在线更新、
+  走查报告与 AGENTS 模板；全量 316 项测试通过（skipped=1），pyflakes 0，仓库检查通过。
+
 ## [1.8.14] - 2026-12-23
 
 - **在线更新**：新增 `core/updater.py`，按 app-releases `dufs-gui/latest.json`（schema 2）检查版本，

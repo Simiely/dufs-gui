@@ -1,6 +1,6 @@
 # AGENTS.md · dufs-gui 项目规则
 
-> 📌 **文档基线**：2026-12-23 —— 下载/上传完成日志、日志降噪、方案/技能归档与在线更新（v1.8.14）
+> 📌 **文档基线**：2026-12-23 —— 下载/上传完成日志、日志降噪、方案/技能归档、在线更新与 Tk 数据自检硬门禁（v1.8.15）
 > 更新文档/代码后请更新此行（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 >
 > 本文件由 `tools/repo-kit/generate.py` 从 [`schema/agents.template.md`](schema/agents.template.md)
@@ -63,6 +63,8 @@
 - **在线更新**（`core/updater.py`、`app.py`、`.github/workflows/release.yml`、`tools/make_manifest.py`）：清单只读
   app-releases 的 `dufs-gui/latest.json`（schema 2），资产放本仓库 Release；启动不自动联网，后台线程完成拉取/校验/
   下载，PowerShell 等旧进程退出后替换当前 exe 与 `_internal`，失败回滚；UI 线程禁止网络/文件 I/O。
+- **发布兜底**：CI 的 build-check 与 release 固定 Python 3.12（Tk 8.6）；`--selftest` 在冻结态缺 `_tcl_data`/`_tk_data`
+  必须输出 `SELFTEST-FAIL` 并非零退出，禁止只打印「缺失」仍返回 `SELFTEST-OK` 把无法启动的残包发出去。
 
 ## 约定
 
