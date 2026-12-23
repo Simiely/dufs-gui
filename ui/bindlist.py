@@ -46,6 +46,7 @@ class BindCheckList(tk.Frame):
         height = self._row_height * self._visible_rows
         self.canvas = tk.Canvas(self, bg=DARK["panel"], highlightthickness=0,
                                 borderwidth=0, width=120, height=height,
+                                yscrollincrement=self._row_height,
                                 takefocus=True)
         self.vsb = FlatScrollbar(self, orient="vertical",
                                  command=self.canvas.yview,
@@ -62,8 +63,11 @@ class BindCheckList(tk.Frame):
         self._window = self.canvas.create_window((0, 0), window=self.inner,
                                                  anchor="nw")
         self.inner.bind("<Configure>", self._sync_scrollregion)
+        self.inner.bind("<MouseWheel>", self._on_wheel)
         self.canvas.bind("<Configure>", self._sync_width)
         self.canvas.bind("<MouseWheel>", self._on_wheel)
+        self.canvas.bind("<Up>", lambda _e: self._scroll_steps(1))
+        self.canvas.bind("<Down>", lambda _e: self._scroll_steps(-1))
 
     # ---------- 状态接口 ----------
     def cget(self, key):
@@ -215,15 +219,66 @@ class BindCheckList(tk.Frame):
         name = tk.Label(row, text=show_name, bg=c["panel"], fg=c["muted"],
                         font=f["caption"], bd=0, anchor="w")
         name.pack(side="left", padx=(SPACE["sm"], 0))
+        info = {"row": row, "cb": cb, "item": item,
+                "addr_label": addr, "name_label": name,
+                "full_text": full_addr + (f"  {full_name}" if full_name else ""),
+                "truncated": show_addr != full_addr or show_name != full_name}
         for widget in (row, addr, name):
             widget.bind("<Button-1>", lambda _e, i=index: self._click_row(i))
+        for widget in (row, addr, name, cb):
+            widget.bind("<MouseWheel>", self._on_wheel)
+        cb.bind("<Up>", lambda _e, i=index: self._move_focus(i, -1))
+        cb.bind("<Down>", lambda _e, i=index: self._move_focus(i, 1))
+        cb.bind("<FocusIn>", lambda _e, d=info: self._paint_row_focus(d, True))
+        cb.bind("<FocusOut>", lambda _e, d=info: self._paint_row_focus(d, False))
         if not item.bindable or not self._enabled:
             cb.configure(state="disabled")
-        full_text = full_addr + (f"  {full_name}" if full_name else "")
-        return {"row": row, "cb": cb, "item": item,
-                "addr_label": addr, "name_label": name,
-                "full_text": full_text,
-                "truncated": show_addr != full_addr or show_name != full_name}
+        return info
+
+    def _paint_row_focus(self, row: dict, focused: bool) -> None:
+        bg = DARK["sel"] if focused else DARK["panel"]
+        for key in ("row", "addr_label", "name_label"):
+            try:
+                row[key].configure(bg=bg)
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            row["cb"].configure(bg=bg, activebackground=bg, selectcolor=bg)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _move_focus(self, index: int, step: int) -> str:
+        if self._headless:
+            return "break"
+        total = len(self._rows)
+        i = index + step
+        while 0 <= i < total:
+            if self.items[i].bindable:
+                try:
+                    self._rows[i]["cb"].focus_set()
+                except Exception:  # noqa: BLE001
+                    pass
+                self._scroll_to_row(i)
+                return "break"
+            i += step
+        return "break"
+
+    def _scroll_to_row(self, index: int) -> None:
+        try:
+            total = len(self._rows) * self._row_height
+            if total <= 0:
+                return
+            top = index * self._row_height / total
+            bottom = (index + 1) * self._row_height / total
+            first, last = self.canvas.yview()
+            span = max(1e-6, last - first)
+            if top < first:
+                self.canvas.yview_moveto(top)
+            elif bottom > last:
+                self.canvas.yview_moveto(max(0.0, min(1.0 - span,
+                                                    bottom - span)))
+        except Exception:  # noqa: BLE001
+            pass
 
     def _sync_scrollregion(self, _event=None) -> None:
         try:
@@ -239,11 +294,20 @@ class BindCheckList(tk.Frame):
         except Exception:  # noqa: BLE001
             pass
 
-    def _on_wheel(self, event) -> None:
-        try:
-            self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-        except Exception:  # noqa: BLE001
-            pass
+    def _scroll_steps(self, steps: int) -> str:
+        if steps:
+            try:
+                self.canvas.yview_scroll(steps, "units")
+            except Exception:  # noqa: BLE001
+                pass
+        return "break"
+
+    def _on_wheel(self, event) -> str:
+        delta = getattr(event, "delta", 0)
+        steps = int(-delta / 120)
+        if steps == 0 and delta:
+            steps = -1 if delta > 0 else 1
+        return self._scroll_steps(steps)
 
     def _click_row(self, index: int) -> None:
         if not self._enabled or not (0 <= index < len(self.items)):
