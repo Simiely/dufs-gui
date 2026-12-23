@@ -67,15 +67,3 @@ class PopenFlagsTest(unittest.TestCase):
         self.assertEqual(si.wShowWindow, 0)
         self.assertEqual(popen.call_args.args[0],
                          ["C:/fake/dufs.exe", "--port", "5099"])
-
-
-class DialogKeysTest(unittest.TestCase):
-    def test_escape_always_cancels(self):
-        from ui.dialog import _key_results
-        self.assertFalse(_key_results(True)["<Escape>"])
-        self.assertFalse(_key_results(False)["<Escape>"])
-
-    def test_destructive_enter_cancels(self):
-        from ui.dialog import _key_results
-        self.assertFalse(_key_results(False)["<Return>"])
-        self.assertTrue(_key_results(True)["<Return>"])

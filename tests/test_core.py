@@ -23,11 +23,11 @@ REPO = Path(__file__).resolve().parent.parent
 
 sys.path.insert(0, str(REPO))
 
-UI_SOURCES = [REPO / "app.py"] + sorted((REPO / "ui").glob("*.py"))
+UI_SOURCES = [REPO / "app.py"]
 
 
 def ui_source() -> str:
-    """界面代码（app.py + ui/*.py）合并后的源码，用于源码级回归断言。"""
+    """界面源码，用于源码级回归断言。"""
     return "\n".join(p.read_text(encoding="utf-8") for p in UI_SOURCES)
 
 
@@ -82,60 +82,12 @@ class UiRegressionTest(unittest.TestCase):
         self.assertNotIn("wraplength=", src.replace("wraplength=max", ""),
                          "命令预览标签不得写死 wraplength")
 
-    def test_checkbutton_not_ttk(self):
-        """复选框必须是 tk.Checkbutton + indicatoron=False，不能靠 ttk 配色。
-
-        ttk 的 indicatorcolor 会**静默失效**（不报错、就是没效果），
-        这正是之前"改了但界面没变化"的根因。
-        """
-        src = (REPO / "core" / "theme.py").read_text(encoding="utf-8")
-        self.assertIn("class ThemedCheckbutton(tk.Checkbutton)", src)
-        self.assertIn("indicatoron=False", src)
-        self.assertIn("selectimage=", src)
-
-    def test_app_uses_themed_checkbutton(self):
-        # 布局拆到 ui/ 后仍要保证复选框只有一种实现；扫全部界面源码
-        app = ui_source()
-        self.assertIn("ThemedCheckbutton(", app)
-        self.assertNotIn("cb = ttk.Checkbutton(", app)
-
-    def test_checkbox_contrast_meets_wcag(self):
-        """未选中描边 vs 面板、白勾 vs 选中底，都要 >=3:1 才看得清。"""
-        from core.theme import DARK
-
-        def lum(h):
-            h = h.lstrip("#")
-            r, g, b = (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
-            f = lambda c: c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
-            return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
-
-        def cr(a, b):
-            la, lb = lum(a), lum(b)
-            return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
-
-        self.assertGreaterEqual(
-            cr(DARK["check_border"], DARK["panel"]), 3.0,
-            f"未选中描边 {DARK['check_border']} vs 面板 {DARK['panel']} 对比度不足")
-        self.assertGreaterEqual(
-            cr("#ffffff", DARK["check_on"]), 3.0,
-            f"白勾 on {DARK['check_on']} 对比度不足")
-
-    def test_scrollbars_are_dark(self):
-        """垂直/水平滚动条都要显式配置 trough/thumb/箭头，不能留白色。"""
-        src = (REPO / "core" / "theme.py").read_text(encoding="utf-8")
-        self.assertIn('for orient in ("Vertical", "Horizontal")', src)
-        self.assertIn("troughcolor=c[\"well\"]", src)
-        self.assertIn("arrowcolor=c[\"muted\"]", src)
-        self.assertIn("TSpinbox", src, "Spinbox 也要走深色")
-        self.assertNotIn("LIGHT", src, "已移除浅色主题，不得残留第二套配色")
-
-    def test_tick_pixels_inside_box(self):
-        """对勾像素必须落在 16x16 方框内部（1..14），否则会画到框外。"""
-        from core.theme import _TICK
-        for x, y in _TICK:
-            self.assertTrue(1 <= x <= 13, f"对勾像素 x={x} 越界")
-            self.assertTrue(1 <= y <= 13, f"对勾像素 y={y} 越界")
-            self.assertTrue(1 <= y + 1 <= 14, f"加粗后的 y={y+1} 越界")
+    def test_plain_ui_has_no_theme_dependency(self):
+        """界面已换成最朴素的 ttk，不应再导入已删除的自绘主题/skin 模块。"""
+        src = ui_source()
+        for name in ("core.theme", "ui.roundrect", "ui.dialog", "ui.layout"):
+            self.assertNotIn(name, src)
+        self.assertIn("from core.service import", src)
 
 
 class BatEncodingTest(unittest.TestCase):
@@ -456,45 +408,6 @@ class ConfigTest(unittest.TestCase):
         twice, msg = webtweak.patch_index_css(once)
         self.assertEqual(once, twice)
         self.assertIn("已存在", msg)
-
-
-class RoundCornerTest(unittest.TestCase):
-    """圆角角块像素级回归：四个角的外侧必须是背景色，不能有浅色缺口。"""
-
-    BG = (30, 30, 30)
-    FILL = (35, 35, 37)
-    BORDER = (58, 58, 60)
-
-    def test_four_orientations_have_no_light_notch(self):
-        from ui import roundrect
-
-        r = 12
-        outside = {0: (0, 0), 1: (r - 1, 0), 2: (0, r - 1), 3: (r - 1, r - 1)}
-        for corner, (px, py) in outside.items():
-            _w, _h, rows = png_pixels(roundrect._corner_png(
-                r, r, self.FILL, self.BG, corner, self.BORDER, 1))
-            pixel = tuple(rows[py][px * 4:px * 4 + 3])
-            self.assertEqual(pixel, self.BG,
-                             f"corner {corner} 的圆角外像素应等于背景色")
-
-    def test_corner_inside_is_panel_fill(self):
-        from ui import roundrect
-
-        _w, _h, rows = png_pixels(roundrect._corner_png(
-            12, 12, self.FILL, self.BG, 0, self.BORDER, 1))
-        pixel = tuple(rows[11][11 * 4:11 * 4 + 3])
-        self.assertEqual(pixel, self.FILL, "角块内侧应填面板底色")
-
-    def test_corner_edge_is_antialiased(self):
-        from ui import roundrect
-
-        _w, _h, rows = png_pixels(roundrect._corner_png(
-            12, 12, self.FILL, self.BG, 0, self.BORDER, 1))
-        # 圆角弧线上应出现既非背景也非纯色的过渡像素（4x4 超采样）
-        hit = any(any(self.BG[i] < rows[y][x * 4 + i] < self.BORDER[i]
-                      for i in range(3))
-                  for y in range(12) for x in range(12))
-        self.assertTrue(hit, "角块边缘没有过渡色，抗锯齿未生效")
 
 
 class AuthConfigTest(unittest.TestCase):
@@ -850,55 +763,6 @@ class DufsBinTest(unittest.TestCase):
             finally:
                 if created:
                     mod.unlink(missing_ok=True)
-
-
-class WinPosTest(unittest.TestCase):
-    """弹窗定位：必须落在某块显示器内，多屏时不跑到缝里或屏外。"""
-
-    class FakeWin:
-        def __init__(self, screens):
-            self._screens = screens
-            self.w, self.h = 1920, 1080
-
-        def winfo_screenwidth(self):
-            return self.w
-
-        def winfo_screenheight(self):
-            return self.h
-
-    def _patch(self, screens):
-        wp = __import__("core.winpos", fromlist=["x"])
-        wp._enumerate_screens = lambda win: screens
-        return wp
-
-    def test_clamp_inside_when_offscreen_right(self):
-        wp = self._patch([(0, 0, 1920, 1080)])
-        win = self.FakeWin([(0, 0, 1920, 1080)])
-        x, y = wp.clamp_to_screen(win, 5000, 300, 620, 560)
-        self.assertLessEqual(x + 620, 1920, "右边界越界")
-        self.assertGreaterEqual(x, 0)
-
-    def test_clamp_negative_coords(self):
-        wp = self._patch([(0, 0, 1920, 1080)])
-        win = self.FakeWin([(0, 0, 1920, 1080)])
-        x, y = wp.clamp_to_screen(win, -800, -400, 620, 560)
-        self.assertGreaterEqual(x, 0)
-        self.assertGreaterEqual(y, 0)
-
-    def test_multi_monitor_picks_best_overlap(self):
-        # 主屏在左，副屏在右（常见于扩展模式）
-        screens = [(0, 0, 1920, 1080), (1920, 0, 2560, 1440)]
-        wp = self._patch(screens)
-        win = self.FakeWin(screens)
-        x, y = wp.clamp_to_screen(win, 2300, 100, 620, 560)
-        self.assertGreaterEqual(x, 1920, "应被吸附到右侧副屏内")
-        self.assertLessEqual(x + 620, 1920 + 2560)
-
-    def test_window_larger_than_screen_keeps_topleft(self):
-        wp = self._patch([(0, 0, 800, 600)])
-        win = self.FakeWin([(0, 0, 800, 600)])
-        x, y = wp.clamp_to_screen(win, 200, 150, 1200, 900)
-        self.assertEqual((x, y), (200, 150), "窗口比屏幕大时不应把左上角推出去")
 
 
 class AssetsDirTest(unittest.TestCase):

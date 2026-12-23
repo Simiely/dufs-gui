@@ -17,9 +17,22 @@ timing.mark("script")
 
 from core import crashlog  # noqa: E402
 
+
+def _native_message(title: str, text: str) -> None:
+    """无 tkinter 依赖的系统弹窗（仅 Windows，失败静默）。"""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, text, title, 0x10)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 # 自检是给机器读的：它不该弹窗。无桌面会话（CI / 服务账户）里 messagebox 会
 # 一直等下去，表现为"程序卡死"——真实故障（如编码错误）反而被掩盖成超时。
-crashlog.install(popup="--selftest" not in sys.argv)
+crashlog.install(popup="--selftest" not in sys.argv, notifier=_native_message)
 timing.mark("crashlog")
 
 # 自检要在 import app（可能失败）之前，否则 tkinter 坏了就啥也看不到
@@ -39,6 +52,15 @@ if "--selftest" in sys.argv:
     # 纯 ASCII 的结束标记：上面的报告含中文，调用方的控制台编码一旦不对就会
     # 解成乱码——用这一行加上退出码，给机器一个不受代码页影响的判定依据。
     print("SELFTEST-OK")
+    sys.exit(0)
+
+# 单实例互斥要在加载配置/生成皮肤/定位 dufs 之前拿到：第二个实例直接退出，
+# 不触碰任何共享文件。
+from core.single_instance import SingleInstance  # noqa: E402
+
+_instance = SingleInstance()
+if _instance.already_running:
+    _native_message("Dufs GUI", "Dufs GUI 已经在运行，请切换到已打开的窗口。")
     sys.exit(0)
 
 from app import main  # noqa: E402

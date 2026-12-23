@@ -100,25 +100,19 @@ def _format(exc_type, exc_value, exc_tb) -> str:
     return "".join(traceback.format_exception(exc_type, exc_value, exc_tb)).strip()
 
 
-def _popup(title: str, text: str, path: Path) -> None:
-    """尽力弹窗。Tk 起不来或没有显示环境就静默放弃。"""
-    try:
-        import tkinter
-        from tkinter import messagebox
+def install(popup: bool = True, notifier=None) -> None:
+    """接管 sys.excepthook 与线程异常。
 
-        root = tkinter.Tk()
-        root.withdraw()
-        messagebox.showerror(title, f"{text[:MAX_POPUP]}\n\n完整日志：\n{path}")
-        try:
-            root.destroy()
-        except Exception:
-            pass
-    except Exception:
-        pass
+    ``notifier(title, text)`` 由界面层注入（例如 ctypes MessageBoxW）；
+    未提供时只落盘不弹窗，core 不依赖 tkinter。
+    """
 
-
-def install(popup: bool = True) -> None:
-    """接管 sys.excepthook 与线程异常。"""
+    def show(title: str, text: str, path: Path) -> None:
+        if popup and notifier is not None:
+            try:
+                notifier(title, f"{text[:MAX_POPUP]}\n\n完整日志：\n{path}")
+            except Exception:  # noqa: BLE001 - 弹窗失败不能影响落盘
+                pass
 
     def hook(exc_type, exc_value, exc_tb):
         if issubclass(exc_type, KeyboardInterrupt):
@@ -130,8 +124,7 @@ def install(popup: bool = True) -> None:
             sys.stderr.write(text + "\n")
         except Exception:
             pass
-        if popup:
-            _popup("Dufs GUI 出错了", text, p)
+        show("Dufs GUI 出错了", text, p)
         sys.__excepthook__(exc_type, exc_value, exc_tb)
 
     sys.excepthook = hook
@@ -142,8 +135,7 @@ def install(popup: bool = True) -> None:
         def thread_hook(args):
             text = _format(args.exc_type, args.exc_value, args.exc_traceback)
             p = write_report(f"线程异常：{getattr(args.thread, 'name', '?')}", text)
-            if popup:
-                _popup("Dufs GUI 后台线程出错", text, p)
+            show("Dufs GUI 后台线程出错", text, p)
 
         threading.excepthook = thread_hook
     except Exception:

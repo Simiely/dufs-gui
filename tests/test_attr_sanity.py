@@ -21,9 +21,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 APP = REPO / "app.py"
-#: 界面代码已拆到 ui/（app.py 只保留窗口生命周期与启停编排），
-#: 静态检查必须覆盖全部界面文件，否则拆出去的文件里的拼写错误会漏检。
-UI_SOURCES = [APP] + sorted((REPO / "ui").glob("*.py"))
+#: 界面已收敛到 app.py 单文件，静态检查覆盖它即可。
+UI_SOURCES = [APP]
 
 #: tk.Tk / ttk.Frame 等基类自带的方法与 Tcl 命令，以及本类的方法名。
 #: 它们"用到了但没在本类赋值"是正常的，不应报错。

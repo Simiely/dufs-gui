@@ -8,7 +8,7 @@ status: resolved
 owner: "@simiely"
 topics: [development]
 source_type: code
-source: core/theme.py
+source: app.py
 last_reviewed: 2026-11-04
 symptom: 深色界面下下拉箭头看不见、勾选态分辨不出；改 ttk.Style 毫无反应且不报错。
 cause: Combobox 的弹层是原生 tk.Listbox，不受 ttk 主题管；clam 主题的对勾颜色写死，indicatorcolor 在部分版本静默失效。

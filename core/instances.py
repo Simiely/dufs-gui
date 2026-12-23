@@ -235,6 +235,10 @@ class InstanceManager:
 
     def stop(self) -> None:
         self._stopping = True
+        job, self._job = self._job, None
+        if job is not None:
+            # 先关闭共享 Job：即使个别 terminate 失败，内核也会结束作业内所有进程
+            job.close()
         for st in self.states:
             if st.process is not None:
                 st.process.stop()
@@ -244,7 +248,3 @@ class InstanceManager:
             if st.status != "未启动":
                 st.status = "已停止"
             st.detail = ""
-        if self._job is not None:
-            # 关闭共享 Job：即使个别 terminate 失败，内核也会结束作业内所有进程
-            self._job.close()
-            self._job = None
