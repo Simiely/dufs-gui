@@ -140,6 +140,17 @@ class AppTestBase(unittest.TestCase):
 
 @unittest.skipUnless(TK_AVAILABLE, "当前环境无法创建隐藏 Tk")
 class FormAndRenderTest(AppTestBase):
+    def test_classic_tab_switch(self):
+        gui = self.make_gui()
+        self.assertEqual(str(gui._btn_tab_basic.cget("relief")), "sunken")
+        self.assertEqual(str(gui._btn_tab_adv.cget("relief")), "raised")
+        gui._show_tab("adv")
+        self.assertEqual(str(gui._btn_tab_basic.cget("relief")), "raised")
+        self.assertEqual(str(gui._btn_tab_adv.cget("relief")), "sunken")
+        gui._show_tab("basic")
+        self.assertEqual(str(gui._btn_tab_basic.cget("relief")), "sunken")
+        self.assertEqual(str(gui._btn_tab_adv.cget("relief")), "raised")
+
     def test_restore_maps_saved_config_and_preview(self):
         gui = self.make_gui(saved={
             "share_path": self.share, "port": 5123, "bind": "127.0.0.1",

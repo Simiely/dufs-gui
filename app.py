@@ -1,4 +1,4 @@
-"""Dufs GUI 主界面（最朴素的 tkinter/ttk，仅作功能外壳）。
+"""Dufs GUI 主界面（最原始的经典 tkinter 控件，仅作功能外壳）。
 
 界面只负责收集表单、展示 Service 快照与日志、转发按钮动作；
 启停编排、健康检查、事件队列都在 core/service.py。
@@ -12,7 +12,7 @@ import time
 import tkinter as tk
 import webbrowser
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox
 
 from core import APP_VERSION, dufsbin, timing
 from core.config import RENDER_MODES, AppConfig, ServerConfig, load_config, save_config
@@ -224,92 +224,115 @@ class PlainGui(tk.Tk):
         self.rowconfigure(1, weight=1)
         self.rowconfigure(2, weight=1)
 
-        header = ttk.Frame(self, padding=8)
+        header = tk.Frame(self, padx=8, pady=8)
         header.grid(row=0, column=0, columnspan=2, sticky="ew")
-        self.btn_start = ttk.Button(header, text="开启共享", command=self._start)
+        self.btn_start = tk.Button(header, text="开启共享", command=self._start)
         self.btn_start.pack(side="left")
-        self.btn_stop = ttk.Button(header, text="停止", command=self._stop, state="disabled")
+        self.btn_stop = tk.Button(header, text="停止", command=self._stop, state="disabled")
         self.btn_stop.pack(side="left", padx=(6, 0))
-        ttk.Label(header, textvariable=self.v_status).pack(side="left", padx=(12, 0))
+        tk.Label(header, textvariable=self.v_status).pack(side="left", padx=(12, 0))
 
-        nb = ttk.Notebook(self)
-        nb.grid(row=1, column=0, sticky="nsew", padx=(8, 4), pady=(0, 4))
-        tab_basic = ttk.Frame(nb, padding=8)
-        tab_adv = ttk.Frame(nb, padding=8)
-        nb.add(tab_basic, text="基础")
-        nb.add(tab_adv, text="高级")
-        self._build_basic_tab(tab_basic)
-        self._build_adv_tab(tab_adv)
+        left = tk.Frame(self)
+        left.grid(row=1, column=0, sticky="nsew", padx=(8, 4), pady=(0, 4))
+        left.columnconfigure(0, weight=1)
+        left.rowconfigure(1, weight=1)
+        tabs = tk.Frame(left)
+        tabs.grid(row=0, column=0, sticky="w")
+        self._btn_tab_basic = tk.Button(
+            tabs, text="基础", relief="sunken",
+            command=lambda: self._show_tab("basic"))
+        self._btn_tab_basic.pack(side="left")
+        self._btn_tab_adv = tk.Button(
+            tabs, text="高级", relief="raised",
+            command=lambda: self._show_tab("adv"))
+        self._btn_tab_adv.pack(side="left")
+        self._tab_basic = tk.Frame(left, padx=8, pady=8)
+        self._tab_adv = tk.Frame(left, padx=8, pady=8)
+        self._tab_basic.grid(row=1, column=0, sticky="nsew")
+        self._tab_adv.grid(row=1, column=0, sticky="nsew")
+        self._build_basic_tab(self._tab_basic)
+        self._build_adv_tab(self._tab_adv)
+        self._show_tab("basic")
         self._build_right_panel()
         self._build_log_panel()
 
-    def _build_basic_tab(self, parent: ttk.Frame) -> None:
+    def _show_tab(self, name: str) -> None:
+        """经典 tk 没有 Notebook，手动用按钮切换两层 Frame（零主题开销）。"""
+        if name == "adv":
+            self._tab_adv.tkraise()
+            self._btn_tab_adv.configure(relief="sunken")
+            self._btn_tab_basic.configure(relief="raised")
+        else:
+            self._tab_basic.tkraise()
+            self._btn_tab_basic.configure(relief="sunken")
+            self._btn_tab_adv.configure(relief="raised")
+
+    def _build_basic_tab(self, parent: tk.Frame) -> None:
         parent.columnconfigure(1, weight=1)
-        ttk.Label(parent, text="共享目录").grid(row=0, column=0, sticky="w")
-        ent_path = ttk.Entry(parent, textvariable=self.v_path)
+        tk.Label(parent, text="共享目录").grid(row=0, column=0, sticky="w")
+        ent_path = tk.Entry(parent, textvariable=self.v_path)
         ent_path.grid(row=0, column=1, sticky="ew", padx=4)
-        btn_browse = ttk.Button(parent, text="选择", command=self._browse_dir)
+        btn_browse = tk.Button(parent, text="选择", command=self._browse_dir)
         btn_browse.grid(row=0, column=2)
-        btn_open = ttk.Button(parent, text="打开目录", command=self._open_share_dir)
+        btn_open = tk.Button(parent, text="打开目录", command=self._open_share_dir)
         btn_open.grid(row=0, column=3, padx=(4, 0))
 
-        ttk.Label(parent, text="共享网卡").grid(row=1, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        tk.Label(parent, text="共享网卡").grid(row=1, column=0, columnspan=4, sticky="w", pady=(8, 0))
         lb = tk.Listbox(parent, height=8, selectmode="extended", exportselection=False)
         lb.grid(row=2, column=0, columnspan=4, sticky="nsew")
         lb.bind("<<ListboxSelect>>", lambda _e: self._refresh_preview())
         self.lb_binds = lb
         parent.rowconfigure(2, weight=1)
-        btn_refresh = ttk.Button(parent, text="刷新网卡", command=self._refresh_binds)
+        btn_refresh = tk.Button(parent, text="刷新网卡", command=self._refresh_binds)
         btn_refresh.grid(row=3, column=0, sticky="w", pady=(4, 0))
 
-        port_row = ttk.Frame(parent)
+        port_row = tk.Frame(parent)
         port_row.grid(row=4, column=0, columnspan=4, sticky="w", pady=(8, 0))
-        ttk.Label(port_row, text="端口").pack(side="left")
-        ent_port = ttk.Entry(port_row, textvariable=self.v_port, width=8)
+        tk.Label(port_row, text="端口").pack(side="left")
+        ent_port = tk.Entry(port_row, textvariable=self.v_port, width=8)
         ent_port.pack(side="left", padx=(4, 0))
-        btn_port = ttk.Button(port_row, text="检测", command=self._check_port)
+        btn_port = tk.Button(port_row, text="检测", command=self._check_port)
         btn_port.pack(side="left", padx=(4, 0))
 
-        opts = ttk.Frame(parent)
+        opts = tk.Frame(parent)
         opts.grid(row=5, column=0, columnspan=4, sticky="w", pady=(8, 0))
         boxes = []
         for text, var in (("允许上传", self.v_upload), ("允许删除", self.v_delete),
                           ("允许搜索", self.v_search), ("允许归档下载", self.v_archive),
                           ("允许符号链接", self.v_symlink), ("启用 CORS", self.v_cors),
                           ("网页美化界面", self.v_custom_ui)):
-            cb = ttk.Checkbutton(opts, text=text, variable=var)
+            cb = tk.Checkbutton(opts, text=text, variable=var)
             cb.pack(side="left", padx=(0, 10))
             boxes.append(cb)
-        cb_log = ttk.Checkbutton(opts, text="保存访问日志", variable=self.v_savelog,
-                                 command=self._on_savelog_change)
+        cb_log = tk.Checkbutton(opts, text="保存访问日志", variable=self.v_savelog,
+                                command=self._on_savelog_change)
         cb_log.pack(side="left")
         boxes.append(cb_log)
 
         self.config_widgets += [ent_path, btn_browse, lb, btn_refresh, ent_port,
                                 btn_port, *boxes]
 
-    def _adv_row(self, parent: ttk.Frame, row: int, label: str, var: tk.StringVar,
-                 button_text: str = "", command=None, show: str = "") -> ttk.Entry:
-        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=2)
-        ent = ttk.Entry(parent, textvariable=var, show=show)
+    def _adv_row(self, parent: tk.Frame, row: int, label: str, var: tk.StringVar,
+                 button_text: str = "", command=None, show: str = "") -> tk.Entry:
+        tk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=2)
+        ent = tk.Entry(parent, textvariable=var, show=show)
         ent.grid(row=row, column=1, sticky="ew", padx=4, pady=2)
         if button_text:
-            btn = ttk.Button(parent, text=button_text, command=command)
+            btn = tk.Button(parent, text=button_text, command=command)
             btn.grid(row=row, column=2, pady=2)
             self.config_widgets.append(btn)
         self.config_widgets.append(ent)
         return ent
 
-    def _build_adv_tab(self, parent: ttk.Frame) -> None:
+    def _build_adv_tab(self, parent: tk.Frame) -> None:
         parent.columnconfigure(1, weight=1)
         self._adv_row(parent, 0, "路径前缀", self.v_prefix)
         self._adv_row(parent, 1, "认证用户", self.v_auth_user)
         self._adv_row(parent, 2, "认证密码", self.v_auth_pass, show="*")
-        ttk.Label(parent, text="渲染模式").grid(row=3, column=0, sticky="w", pady=2)
-        cmb = ttk.Combobox(parent, textvariable=self.v_render,
-                           values=list(RENDER_MODES), state="readonly")
-        cmb.grid(row=3, column=1, sticky="ew", padx=4, pady=2)
-        self.config_widgets.append(cmb)
+        tk.Label(parent, text="渲染模式").grid(row=3, column=0, sticky="w", pady=2)
+        opt = tk.OptionMenu(parent, self.v_render, *RENDER_MODES)
+        opt.grid(row=3, column=1, sticky="ew", padx=4, pady=2)
+        self.config_widgets.append(opt)
         self._adv_row(parent, 4, "隐藏路径", self.v_hidden)
         self._adv_row(parent, 5, "网页标题", self.v_web_title)
         self._adv_row(parent, 6, "站点图标", self.v_favicon_path, "选择", self._pick_favicon)
@@ -320,40 +343,40 @@ class PlainGui(tk.Tk):
         self._adv_row(parent, 11, "dufs 程序", self.v_dufs, "选择", self._pick_dufs)
 
     def _build_right_panel(self) -> None:
-        right = ttk.Frame(self, padding=(4, 0, 8, 4))
-        right.grid(row=1, column=1, sticky="nsew")
+        right = tk.Frame(self, padx=4, pady=4)
+        right.grid(row=1, column=1, sticky="nsew", padx=(0, 8), pady=(0, 4))
         right.columnconfigure(0, weight=1)
         right.rowconfigure(1, weight=1)
         right.rowconfigure(4, weight=1)
 
-        ttk.Label(right, text="访问地址").grid(row=0, column=0, sticky="w")
+        tk.Label(right, text="访问地址").grid(row=0, column=0, sticky="w")
         self.lb_urls = tk.Listbox(right, height=6, exportselection=False)
         self.lb_urls.grid(row=1, column=0, sticky="nsew")
-        url_btns = ttk.Frame(right)
+        url_btns = tk.Frame(right)
         url_btns.grid(row=2, column=0, sticky="w", pady=(4, 0))
-        ttk.Button(url_btns, text="复制", command=self._copy_url).pack(side="left")
-        ttk.Button(url_btns, text="打开", command=self._open_url).pack(side="left", padx=(4, 0))
-        self.lbl_url_hint = ttk.Label(right, text="")
+        tk.Button(url_btns, text="复制", command=self._copy_url).pack(side="left")
+        tk.Button(url_btns, text="打开", command=self._open_url).pack(side="left", padx=(4, 0))
+        self.lbl_url_hint = tk.Label(right, text="")
         self.lbl_url_hint.grid(row=3, column=0, sticky="w", pady=(2, 4))
 
-        ttk.Label(right, text="失败详情").grid(row=4, column=0, sticky="nw")
+        tk.Label(right, text="失败详情").grid(row=4, column=0, sticky="nw")
         self.detail_text = tk.Text(right, height=6, wrap="word", state="disabled")
         self.detail_text.grid(row=5, column=0, sticky="nsew")
 
     def _build_log_panel(self) -> None:
-        box = ttk.Frame(self, padding=(8, 0, 8, 8))
+        box = tk.Frame(self, padx=8, pady=8)
         box.grid(row=2, column=0, columnspan=2, sticky="nsew")
         box.columnconfigure(0, weight=1)
         box.rowconfigure(1, weight=1)
-        head = ttk.Frame(box)
+        head = tk.Frame(box)
         head.grid(row=0, column=0, columnspan=2, sticky="ew")
-        ttk.Label(head, text="运行日志").pack(side="left")
-        ttk.Button(head, text="导出…", command=self._export_log).pack(side="right")
-        ttk.Button(head, text="清空", command=self._clear_log).pack(side="right", padx=(0, 4))
+        tk.Label(head, text="运行日志").pack(side="left")
+        tk.Button(head, text="导出…", command=self._export_log).pack(side="right")
+        tk.Button(head, text="清空", command=self._clear_log).pack(side="right", padx=(0, 4))
         self.log_text = tk.Text(box, height=10, wrap="none", font="TkFixedFont",
                                 state="disabled")
         self.log_text.grid(row=1, column=0, sticky="nsew")
-        vsb = ttk.Scrollbar(box, orient="vertical", command=self.log_text.yview)
+        vsb = tk.Scrollbar(box, orient="vertical", command=self.log_text.yview)
         vsb.grid(row=1, column=1, sticky="ns")
         self.log_text.configure(yscrollcommand=vsb.set)
 
@@ -455,10 +478,7 @@ class PlainGui(tk.Tk):
     def _set_config_enabled(self, enabled: bool) -> None:
         for w in self.config_widgets:
             try:
-                if isinstance(w, ttk.Combobox):
-                    w.configure(state="readonly" if enabled else "disabled")
-                else:
-                    w.configure(state="normal" if enabled else "disabled")
+                w.configure(state="normal" if enabled else "disabled")
             except tk.TclError:
                 pass
 

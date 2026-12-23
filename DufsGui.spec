@@ -138,7 +138,7 @@ try:
     import tkinter  # noqa: F401
 
     hiddenimports += [
-        "tkinter", "tkinter.ttk", "tkinter.constants", "tkinter.font",
+        "tkinter", "tkinter.constants", "tkinter.font",
         "tkinter.scrolledtext", "tkinter.filedialog", "tkinter.messagebox",
         "tkinter.simpledialog", "tkinter.commondialog", "tkinter.colorchooser",
     ]

@@ -68,6 +68,14 @@ class AstGateTest(unittest.TestCase):
         app_src = (ROOT / "app.py").read_text(encoding="utf-8")
         self.assertNotIn("LIVE_STATUS", app_src)
 
+    def test_app_uses_classic_tk_only(self):
+        src = (ROOT / "app.py").read_text(encoding="utf-8")
+        self.assertNotIn("ttk", src, "最朴素的经典 tk 界面不应再依赖 ttk")
+        tree = ast.parse(src)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == "tkinter":
+                self.assertEqual([a.name for a in node.names], ["filedialog", "messagebox"])
+
     def test_qr_dead_code_removed(self):
         self.assertFalse((ROOT / "core" / "qr.py").exists())
         self.assertFalse((ROOT / "tests" / "test_qr.py").exists())
