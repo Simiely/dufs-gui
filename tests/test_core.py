@@ -1086,6 +1086,28 @@ class WaitReadyTest(unittest.TestCase):
         self.assertFalse(proc.wait_ready(59999, "127.0.0.1", timeout=8))
         self.assertLess(time.time() - t0, 2, "进程已退出却仍在空等超时")
 
+    def test_wait_ready_returns_none_on_cancel_promptly(self):
+        import threading
+        import time
+
+        proc = server.DufsProcess(EventBus())
+
+        class Live:
+            def poll(self):
+                return None
+
+        proc.proc = Live()
+        cancel = threading.Event()
+        timer = threading.Timer(0.03, cancel.set)
+        timer.start()
+        t0 = time.monotonic()
+        result = proc.wait_ready(59999, "127.0.0.1", timeout=8,
+                                 cancel=cancel)
+        elapsed = time.monotonic() - t0
+        timer.cancel()
+        self.assertIsNone(result, "取消应返回 None，而不是失败/就绪")
+        self.assertLess(elapsed, 0.5, "取消等待应立即生效，不空等 8s")
+
     def test_recent_output_captured(self):
         proc = server.DufsProcess(EventBus())
         proc.recent.append("line1")
@@ -1111,6 +1133,111 @@ class WaitReadyTest(unittest.TestCase):
         self.assertTrue(any('GET /' in line for line in logs))
         self.assertFalse(any("health" in line for line in logs))
         self.assertFalse(any("health" in line for line in proc.recent))
+
+
+class LocalIpsCacheTest(unittest.TestCase):
+    def test_local_ips_cached_and_invalidated(self):
+        from core import netutil
+        from core.config import ServerConfig
+
+        class FakeSock:
+            def settimeout(self, _t):
+                pass
+
+            def connect(self, _addr):
+                pass
+
+            def getsockname(self):
+                return ("10.1.2.3", 12345)
+
+            def close(self):
+                pass
+
+        netutil.clear_local_ips_cache()
+        self.addCleanup(netutil.clear_local_ips_cache)
+        with mock.patch.object(netutil.socket, "socket",
+                               return_value=FakeSock()) as sock_cls, \
+                mock.patch.object(
+                    netutil.socket, "getaddrinfo",
+                    return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                                   ("10.1.2.4", 0))]) as gai:
+            cfg = ServerConfig(bind="0.0.0.0", port=5000)
+            urls = [cfg.url() for _ in range(20)]
+            self.assertEqual(len(set(urls)), 1)
+            self.assertTrue(urls[0].startswith("http://10.1.2.3:5000/"))
+            self.assertEqual(sock_cls.call_count, 1)
+            self.assertEqual(gai.call_count, 1)
+            netutil.clear_local_ips_cache()
+            cfg.url()
+            self.assertEqual(sock_cls.call_count, 2)
+            self.assertEqual(gai.call_count, 2)
+
+
+class ValidatePureTest(unittest.TestCase):
+    def test_validate_pure_never_touches_filesystem(self):
+        from core.config import ServerConfig
+
+        cfg = ServerConfig(share_path=r"C:\__nope__", bind="127.0.0.1",
+                           custom_ui=True, assets_dir=r"C:\__nope_skin__")
+        with mock.patch("core.config.os.path.exists",
+                        side_effect=AssertionError("pure 校验不得访问文件系统")):
+            self.assertEqual(cfg.validate_pure(), [])
+        with mock.patch("core.config.os.path.exists", return_value=False):
+            errs = cfg.validate()
+            self.assertTrue(any("目录不存在" in e for e in errs))
+
+
+class VersionCancelTest(unittest.TestCase):
+    def test_version_cancel_kills_probe_promptly(self):
+        import subprocess
+        import threading
+        import time
+
+        from core import dufsbin
+        from core.cancel import Cancelled
+
+        class FakePopen:
+            def __init__(self):
+                self.returncode = None
+                self.killed = False
+
+            def communicate(self, timeout=None):
+                time.sleep(min(0.05, timeout or 0.05))
+                if self.killed:
+                    self.returncode = -9
+                    return ("", "")
+                raise subprocess.TimeoutExpired(cmd="dufs", timeout=timeout or 0)
+
+            def kill(self):
+                self.killed = True
+
+            def wait(self, timeout=None):
+                self.returncode = -9
+                return 0
+
+            def poll(self):
+                return self.returncode
+
+        with tempfile.TemporaryDirectory() as td:
+            binary = Path(td) / "dufs"
+            binary.write_bytes(b"fake")
+            fake = FakePopen()
+            cancel = threading.Event()
+            timer = threading.Timer(0.05, cancel.set)
+            timer.start()
+            try:
+                with mock.patch.object(dufsbin, "_cached_version",
+                                       return_value=None), \
+                        mock.patch.object(dufsbin.subprocess, "Popen",
+                                          return_value=fake):
+                    t0 = time.monotonic()
+                    with self.assertRaises(Cancelled):
+                        dufsbin.version(binary, cancel=cancel)
+                    elapsed = time.monotonic() - t0
+            finally:
+                timer.cancel()
+        self.assertTrue(fake.killed)
+        self.assertLess(elapsed, 0.5)
 
 
 class ChildEnvTest(unittest.TestCase):

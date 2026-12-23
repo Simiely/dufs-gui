@@ -11,6 +11,8 @@
 from __future__ import annotations
 
 import os
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from enum import Enum
@@ -23,6 +25,10 @@ from .server import DufsProcess, _WinJob
 
 #: 单实例等待就绪的最长时间；多个实例并行等待，不叠加
 DEFAULT_WAIT = 8.0
+#: 多地址停止共享的总预算（先统一发信号，再在同一个 deadline 内等待）
+STOP_TIMEOUT = 5.0
+#: 启动被取消时统一返回的汇总文案
+CANCELED_SUMMARY = "已取消启动"
 
 
 class InstanceStatus(str, Enum):
@@ -169,12 +175,17 @@ class InstanceManager:
     def start(self, binary: str | os.PathLike, plans: list[LaunchPlan] | tuple[LaunchPlan, ...],
               labels: dict[str, str] | None = None,
               wait: float = DEFAULT_WAIT,
-              probe: Callable[[int, str], bool] = port_in_use) -> str:
+              probe: Callable[[int, str], bool] = port_in_use,
+              cancel: threading.Event | None = None) -> str:
         """启动全部地址，返回可直接展示的汇总文案（不抛异常）。
 
         只在服务工作线程调用；本方法内部同步调用 stop()，不做跨线程并发控制。
+        取消信号会穿透端口探测、等待就绪与降级重试；取消时清理本轮已拉起进程。
         """
         self.stop()
+        if cancel is not None and cancel.is_set():
+            self.last_summary = CANCELED_SUMMARY
+            return self.last_summary
         labels = labels or {}
         plans = list(plans)
         self.states = [
@@ -192,6 +203,8 @@ class InstanceManager:
 
         pending: list[InstanceState] = []
         for st in self.states:
+            if cancel is not None and cancel.is_set():
+                return self._abort_start()
             if not st.plan:
                 st.status, st.detail = InstanceStatus.FAILED, "缺少启动计划"
                 continue
@@ -204,20 +217,26 @@ class InstanceManager:
             if self._spawn(st, binary):
                 pending.append(st)
 
-        self._wait_all(pending, wait)
+        if not self._wait_all(pending, wait, cancel):
+            return self._abort_start()
 
-        # 皮肤导致启动失败时，对失败项单独降级重试一次（不写盘、不影响其他实例）。
+        # 皮肤导致启动失败时，对失败项统一降级重试一次（不写盘、不影响其他实例）。
         # 端口冲突不在其列：不是皮肤造成的，重试只会撞上同一个占用者。
         retry = [s for s in self.states if s.status is InstanceStatus.FAILED and s.plan
                  and s.plan.fallback_args and s.retry_skin]
-        for st in retry:
-            self._retry_without_skin(st, binary, wait)
+        if retry and not self._retry_without_skin_batch(retry, binary, wait, cancel):
+            return self._abort_start()
 
         results = [(s.bind, s.status is InstanceStatus.RUNNING, s.detail)
                    for s in self.states]
         self.last_summary = summarize_start_results(results)
         # 汇总文案只由界面层记一次（_on_start_done）：这里再记一遍会让部分失败时
         # 同一句汇总在运行日志里出现两行，用户会以为启动了两次。
+        return self.last_summary
+
+    def _abort_start(self) -> str:
+        self.stop()
+        self.last_summary = CANCELED_SUMMARY
         return self.last_summary
 
     def _spawn(self, st: InstanceState, binary: str | os.PathLike,
@@ -237,28 +256,39 @@ class InstanceManager:
         st.status, st.detail = InstanceStatus.STARTING, ""
         return True
 
-    def _wait_all(self, pending: list[InstanceState], wait: float) -> None:
-        if not pending:
-            return
+    def _wait_all(self, pending: list[InstanceState], wait: float,
+                  cancel: threading.Event | None = None) -> bool:
+        """并行等待就绪；取消时返回 False，任务都在一个共享 deadline 内收敛。"""
+        if cancel is not None and cancel.is_set():
+            return False
         pending = [st for st in pending if st.plan is not None and st.process is not None]
         if not pending:
-            return
+            return True
+        deadline = time.monotonic() + max(0.0, float(wait))
         futures = {}
         with ThreadPoolExecutor(max_workers=min(8, len(pending))) as pool:
             for st in pending:
                 plan = st.plan
                 futures[pool.submit(st.process.wait_ready, st.port,
-                                    plan.host_check, wait)] = st
+                                    plan.host_check, wait, cancel=cancel,
+                                    deadline=deadline)] = st
+            cancelled = False
             for fut, st in futures.items():
                 try:
-                    ready = bool(fut.result())
+                    ready = fut.result()
                 except Exception:  # noqa: BLE001
                     ready = False
+                if ready is None:
+                    cancelled = True
+                    continue
                 if ready:
                     st.status, st.detail = InstanceStatus.RUNNING, ""
                 else:
                     st.status = InstanceStatus.FAILED
                     st.detail = self._failure_reason(st)
+        if cancel is not None and cancel.is_set():
+            return False
+        return not cancelled
 
     def _failure_reason(self, st: InstanceState) -> str:
         if st.process is None:
@@ -268,35 +298,64 @@ class InstanceManager:
             return out.replace("\n", " / ")[-300:]
         return f"端口 {st.port} 未就绪（进程可能已退出）"
 
-    def _retry_without_skin(self, st: InstanceState, binary: str | os.PathLike,
-                            wait: float) -> None:
-        assert st.plan is not None
-        if st.process is not None:
-            st.process.stop()
-        self.bus.emit(Log(f"[{st.display}] 首次启动未就绪，尝试不带网页皮肤重试…"))
-        if not self._spawn(st, binary, st.plan.fallback_args):
-            return
-        ready = st.process.wait_ready(st.port, st.plan.host_check, wait) \
-            if st.process else False
-        if ready:
-            st.status = InstanceStatus.RUNNING
-            st.degraded = True
-            st.detail = "已降级：本次未使用自定义网页皮肤"
-            self.bus.emit(Log(f"[{st.display}] 已不带皮肤启动成功（本次临时降级）"))
-        else:
-            st.status = InstanceStatus.FAILED
-            st.detail = self._failure_reason(st)
+    def _retry_without_skin_batch(self, retry: list[InstanceState],
+                                  binary: str | os.PathLike, wait: float,
+                                  cancel: threading.Event | None = None) -> bool:
+        """失败项统一清理旧进程后并行重试；返回 False 表示被取消。"""
+        if cancel is not None and cancel.is_set():
+            return False
+        old = [st.process for st in retry if st.process is not None]
+        self._stop_processes(old)
+        for st in retry:
+            st.process = None
+        pending: list[InstanceState] = []
+        for st in retry:
+            if cancel is not None and cancel.is_set():
+                return False
+            assert st.plan is not None
+            self.bus.emit(Log(
+                f"[{st.display}] 首次启动未就绪，尝试不带网页皮肤重试…"))
+            if self._spawn(st, binary, st.plan.fallback_args):
+                pending.append(st)
+        if cancel is not None and cancel.is_set():
+            return False
+        if not self._wait_all(pending, wait, cancel):
+            return False
+        for st in pending:
+            if st.status is InstanceStatus.RUNNING:
+                st.degraded = True
+                st.detail = "已降级：本次未使用自定义网页皮肤"
+                self.bus.emit(Log(
+                    f"[{st.display}] 已不带皮肤启动成功（本次临时降级）"))
+        return True
 
-    def stop(self) -> None:
+    def _stop_processes(self, processes: list[DufsProcess],
+                        timeout: float = STOP_TIMEOUT) -> None:
+        """向全部进程统一发信号，再共享一个 deadline 等待，避免 N×timeout。"""
+        if not processes:
+            return
+        deadline = time.monotonic() + timeout
+        for p in processes:
+            try:
+                p.signal_terminate()
+            except Exception:  # noqa: BLE001
+                pass
+        for p in processes:
+            try:
+                p.finish_stop(deadline)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def stop(self, timeout: float = STOP_TIMEOUT) -> None:
         """同步停止全部实例（只由服务工作线程调用）。"""
         job, self._job = self._job, None
         if job is not None:
             # 先关闭共享 Job：即使个别 terminate 失败，内核也会结束作业内所有进程
             job.close()
+        procs = [st.process for st in self.states if st.process is not None]
+        self._stop_processes(procs, timeout=timeout)
         for st in self.states:
-            if st.process is not None:
-                st.process.stop()
-                st.process = None
+            st.process = None
             # 主动停止即结束本轮状态：失败项也归「已停止」，否则界面会一直
             # 挂着上一轮的失败详情，看起来像当前仍出错。
             if st.status is not InstanceStatus.IDLE:

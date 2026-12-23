@@ -17,10 +17,12 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote
 
+from .cancel import check
 from .dufsbin import app_data_dir, resource_dir
 
 MAX_TITLE_LEN = 48
@@ -1295,8 +1297,10 @@ class OverlayResult:
 
 
 def prepare_overlay(source_dir: str, title: str, favicon_path: str,
-                    dest_dir: Path | None = None) -> OverlayResult:
+                    dest_dir: Path | None = None,
+                    cancel: threading.Event | None = None) -> OverlayResult:
     """生成覆盖资产目录（始终汉化 + 去彩条）；绝不修改仓库/fetch 产物。"""
+    check(cancel)
     title = sanitize_title(title)
     source = Path(source_dir) if source_dir else None
 
@@ -1311,7 +1315,9 @@ def prepare_overlay(source_dir: str, title: str, favicon_path: str,
                                  notes=["皮肤目录指向覆盖目录本身，跳过覆盖"])
         if dest.exists():
             shutil.rmtree(dest)
+        check(cancel)
         shutil.copytree(source, dest)
+        check(cancel)
     except OSError as e:
         return OverlayResult(str(source), notes=[f"生成网页覆盖失败：{e}"])
 
@@ -1319,6 +1325,7 @@ def prepare_overlay(source_dir: str, title: str, favicon_path: str,
     notes: list[str] = []
 
     # ---- index.js：标题注入 + 文案汉化（顺序不能反，标题锚点依赖官方英文）----
+    check(cancel)
     js_path = dest / "index.js"
     if js_path.is_file():
         try:
@@ -1362,6 +1369,7 @@ def prepare_overlay(source_dir: str, title: str, favicon_path: str,
         notes.append("皮肤缺少 index.js，跳过脚本文案汉化")
 
     # ---- index.html：静态 title / aria / 上传任务表头 ----
+    check(cancel)
     html_path = dest / "index.html"
     try:
         original_html = html_path.read_text(encoding="utf-8")
@@ -1418,6 +1426,7 @@ def prepare_overlay(source_dir: str, title: str, favicon_path: str,
         notes.append(f"写入缓存版本失败：{e}")
 
     if favicon_path:
+        check(cancel)
         data, msg = favicon_bytes(favicon_path)
         notes.append(msg)
         if data is not None:
@@ -1427,4 +1436,5 @@ def prepare_overlay(source_dir: str, title: str, favicon_path: str,
             except OSError as e:
                 notes.append(f"写入 favicon.ico 失败：{e}")
 
+    check(cancel)
     return OverlayResult(str(dest), applied=applied, notes=notes)

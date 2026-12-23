@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -55,6 +56,42 @@ class MultiLaunchPlanTest(unittest.TestCase):
         self.assertIn("192.168.1.5", plan.command)
         self.assertIn("alice:***@/:rw", plan.command)
         self.assertNotIn("s3cret", plan.command)
+
+    def test_diagnose_skin_false_skips_probe(self):
+        cfg = ServerConfig(share_path=str(self.share), port=5000,
+                           binds=["127.0.0.1", "10.0.0.7"], custom_ui=True,
+                           assets_dir=str(self.share))
+
+        def fail_probe(_d):
+            raise AssertionError("diagnose_skin=False 不应调用皮肤探测")
+
+        group = build_launch_plans(cfg, binary=sys.executable,
+                                   diagnose_skin=False, skin_probe=fail_probe)
+        self.assertEqual(len(group.plans), 2)
+        self.assertEqual(group.skin_logs, ())
+
+    def test_plans_validate_once_and_probe_once(self):
+        cfg = ServerConfig(share_path=str(self.share), port=5000,
+                           binds=["127.0.0.1", "10.0.0.7", "10.0.0.8"],
+                           custom_ui=True, assets_dir=str(self.share))
+        validate_calls = []
+        probe_calls = []
+        orig_validate = ServerConfig.validate
+
+        def spy_validate(self):
+            validate_calls.append(self.bind)
+            return orig_validate(self)
+
+        def probe(_d):
+            probe_calls.append(1)
+            return True, "ok"
+
+        with mock.patch.object(ServerConfig, "validate", spy_validate):
+            group = build_launch_plans(cfg, binary=sys.executable,
+                                       diagnose_skin=True, skin_probe=probe)
+        self.assertEqual(len(group.plans), 3)
+        self.assertEqual(len(validate_calls), 1, "多地址必须复用一次校验")
+        self.assertEqual(len(probe_calls), 1, "皮肤探测只做一次")
 
     def test_summary_reports_partial_failure(self):
         self.assertEqual(summarize_start_results(

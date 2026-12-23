@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -31,12 +33,21 @@ class FakeDufsProcess:
         self.args = list(args)
         self.running = True
 
-    def wait_ready(self, port, host, timeout=8):
+    def wait_ready(self, port, host, timeout=8, *, cancel=None, deadline=None):
+        if cancel is not None and cancel.is_set():
+            return None
         self.running = self.tag not in self.fail_binds
         return self.running
 
-    def stop(self):
+    def signal_terminate(self):
         self.running = False
+
+    def finish_stop(self, deadline=None):
+        self.running = False
+
+    def stop(self):
+        self.signal_terminate()
+        self.finish_stop()
 
     def recent_output(self, _lines=0):
         return "模拟启动错误"
@@ -239,6 +250,105 @@ class InstanceManagerTest(unittest.TestCase):
         self.assertEqual(manager.failed_states(), [])
         self.assertEqual({s.status for s in manager.states},
                          {InstanceStatus.STOPPED})
+
+    def test_retry_without_skin_runs_in_parallel_not_n_times(self):
+        cfg = ServerConfig(share_path=self.tmp.name, port=5055, custom_ui=True,
+                           binds=["127.0.0.1", "10.4.240.16", "10.4.240.17",
+                                  "10.4.240.18"])
+        group = build_launch_plans(cfg, binary=sys.executable,
+                                   diagnose_skin=False)
+        self.assertTrue(all(p.fallback_args for p in group.plans))
+
+        class SlowFail(FakeDufsProcess):
+            def wait_ready(self, port, host, timeout=8, *, cancel=None,
+                           deadline=None):
+                self.running = False
+                until = (deadline if deadline is not None
+                         else time.monotonic() + timeout)
+                if cancel is not None:
+                    if cancel.wait(max(0.0, until - time.monotonic())):
+                        return None
+                else:
+                    time.sleep(max(0.0, until - time.monotonic()))
+                return False
+
+        manager = self._manager(SlowFail)
+        t0 = time.perf_counter()
+        summary = manager.start(sys.executable, group.plans, wait=0.2,
+                                probe=lambda port, host: False)
+        elapsed = time.perf_counter() - t0
+        self.assertIn("全部启动失败", summary)
+        self.assertLess(elapsed, 0.75,
+                        f"首启+降级重试应共享预算并行，实际 {elapsed:.3f}s")
+
+    def test_cancel_during_wait_stops_spawned_processes(self):
+        cfg = ServerConfig(share_path=self.tmp.name, port=5055, custom_ui=False,
+                           binds=["127.0.0.1", "10.4.240.16"])
+        group = build_launch_plans(cfg, binary=sys.executable,
+                                   diagnose_skin=False)
+
+        class SlowReady(FakeDufsProcess):
+            def wait_ready(self, port, host, timeout=8, *, cancel=None,
+                           deadline=None):
+                if cancel is not None:
+                    cancel.wait(max(0.0, timeout))
+                    return None
+                return self.running
+
+        manager = self._manager(SlowReady)
+        cancel = threading.Event()
+        result = {}
+
+        def run():
+            result["summary"] = manager.start(
+                sys.executable, group.plans, wait=2.0,
+                probe=lambda port, host: False, cancel=cancel)
+
+        t = threading.Thread(target=run)
+        t.start()
+        time.sleep(0.05)
+        t0 = time.perf_counter()
+        cancel.set()
+        t.join(timeout=1.0)
+        elapsed = time.perf_counter() - t0
+        self.assertFalse(t.is_alive())
+        self.assertEqual(result.get("summary"), "已取消启动")
+        self.assertLess(elapsed, 0.3)
+        self.assertEqual(manager.running_states, [])
+        self.assertTrue(all(not s.running for s in manager.states))
+
+    def test_stop_shares_one_deadline_across_processes(self):
+        class SlowStopProc(FakeDufsProcess):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.finished = False
+
+            def finish_stop(self, deadline=None):
+                if deadline is not None:
+                    time.sleep(max(0.0, min(0.5, deadline - time.monotonic())))
+                else:
+                    time.sleep(0.5)
+                self.running = False
+                self.finished = True
+
+        from core.instances import InstanceState
+
+        manager = self._manager(SlowStopProc)
+        procs = []
+        for i in range(4):
+            p = SlowStopProc(EventBus(), tag=f"10.4.240.{i}")
+            p.start(sys.executable, [])
+            proc_state = InstanceState(
+                bind=p.tag, label="", url=f"http://{p.tag}:5055/", port=5055,
+                status=InstanceStatus.RUNNING, process=p)
+            manager.states.append(proc_state)
+            procs.append(p)
+        t0 = time.perf_counter()
+        manager.stop(timeout=0.2)
+        elapsed = time.perf_counter() - t0
+        self.assertLess(elapsed, 0.4,
+                        f"4 个进程停止应共享 0.2s 预算，实际 {elapsed:.3f}s")
+        self.assertTrue(all(p.finished for p in procs))
 
 
 if __name__ == "__main__":

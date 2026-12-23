@@ -9,8 +9,17 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
+
+from .cancel import Cancelled, check
+
+#: 取消感知的复制块大小；大文件复制/释放时可在块间响应取消
+COPY_CHUNK = 1024 * 1024
+#: `dufs --version` 子进程的默认超时；取消时按短轮询提前结束
+VERSION_TIMEOUT = 10.0
 
 BINARY_NAME = "dufs.exe" if os.name == "nt" else "dufs"
 
@@ -104,7 +113,31 @@ def validate_assets_dir(path: str) -> tuple[bool, str]:
     return True, ""
 
 
-def _extract_embedded() -> Path | None:
+def _copy_file(src: Path, dst: Path, cancel: threading.Event | None = None) -> None:
+    """分块复制并保留元数据；取消时清理临时文件后抛 Cancelled。"""
+    check(cancel)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(dst.name + ".tmp")
+    try:
+        with open(src, "rb") as fsrc, open(tmp, "wb") as fdst:
+            while True:
+                check(cancel)
+                chunk = fsrc.read(COPY_CHUNK)
+                if not chunk:
+                    break
+                fdst.write(chunk)
+        shutil.copystat(src, tmp)
+        check(cancel)
+        os.replace(tmp, dst)
+    except Cancelled:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def _extract_embedded(cancel: threading.Event | None = None) -> Path | None:
     """若 core/dufs_embedded.py 存在（由 tools/embed_dufs.py 生成），释放其中的二进制。"""
     target = app_data_dir() / "bin" / BINARY_NAME
     try:
@@ -114,22 +147,37 @@ def _extract_embedded() -> Path | None:
         from . import dufs_embedded  # type: ignore[attr-defined]
     except ImportError:
         return None
+    tmp = target.with_suffix(target.suffix + ".tmp")
     try:
         import base64
 
+        check(cancel)
         data = base64.b64decode("".join(dufs_embedded.DATA))
         target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_suffix(target.suffix + ".tmp")
-        tmp.write_bytes(data)
+        with open(tmp, "wb") as f:
+            for offset in range(0, len(data), COPY_CHUNK):
+                check(cancel)
+                f.write(data[offset:offset + COPY_CHUNK])
         if os.name != "nt":
             tmp.chmod(tmp.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        check(cancel)
         os.replace(tmp, target)
         return target
+    except Cancelled:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
     except (OSError, ValueError, AttributeError):
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
         return None
 
 
-def find_dufs() -> Path | None:
+def find_dufs(cancel: threading.Event | None = None) -> Path | None:
     """按优先级查找可用的 dufs。
 
     顺序：环境变量显式覆盖 > 内置资源 > 已落盘的用户副本 > PATH > 内嵌数据。
@@ -146,6 +194,7 @@ def find_dufs() -> Path | None:
     candidates.append(app_data_dir() / "bin" / BINARY_NAME)
 
     for c in candidates:
+        check(cancel)
         if is_executable(c):
             return c
 
@@ -153,15 +202,15 @@ def find_dufs() -> Path | None:
     if which:
         return Path(which)
 
-    return _extract_embedded()
+    return _extract_embedded(cancel)
 
 
-def ensure_dufs() -> Path | None:
+def ensure_dufs(cancel: threading.Event | None = None) -> Path | None:
     """把找到的 dufs 落到用户数据目录，避免每次启动都从临时目录解压。
 
     内置版本比已落盘版本更新时（大小或 mtime 不同）会覆盖，便于升级 GUI 后同步升级 dufs。
     """
-    found = find_dufs()
+    found = find_dufs(cancel)
     if found is None:
         return None
     target = app_data_dir() / "bin" / BINARY_NAME
@@ -175,11 +224,13 @@ def ensure_dufs() -> Path | None:
         return target
 
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(found, target)
+        _copy_file(found, target, cancel)
         if os.name != "nt":
+            check(cancel)
             target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         return target
+    except Cancelled:
+        raise
     except OSError:
         return found
 
@@ -193,15 +244,16 @@ def _same_version(a: Path, b: Path) -> bool:
     return sa.st_size == sb.st_size and abs(sa.st_mtime - sb.st_mtime) < 2
 
 
-def install_custom(path: str | os.PathLike) -> Path:
+def install_custom(path: str | os.PathLike,
+                   cancel: threading.Event | None = None) -> Path:
     """用户手动指定 dufs.exe，复制到用户数据目录以便长期使用。"""
     src = Path(path)
     if not src.is_file():
         raise FileNotFoundError(f"文件不存在：{src}")
     target = app_data_dir() / "bin" / BINARY_NAME
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src, target)
+    _copy_file(src, target, cancel)
     if os.name != "nt":
+        check(cancel)
         target.chmod(target.stat().st_mode | stat.S_IXUSR)
     return target
 
@@ -234,11 +286,12 @@ def _store_version(key: str, text: str) -> None:
         pass
 
 
-def version(binary: Path) -> str:
-    """读取 dufs 版本号，失败时返回空串。
+def version(binary: Path, cancel: threading.Event | None = None) -> str:
+    """读取 dufs 版本号，失败时返回空串；支持协作取消。
 
     `dufs --version` 是一次子进程启动（本机约 20-30ms）；按「路径+大小+mtime」
     缓存结果，热启动直接读缓存，只有 dufs 换版本时才重新探测。
+    取消时先结束子进程再抛 Cancelled，避免 10s 超时把关闭流程拖长。
     """
     p = Path(binary)
     try:
@@ -249,13 +302,50 @@ def version(binary: Path) -> str:
         hit = _cached_version(key)
         if hit is not None:
             return hit
+    check(cancel)
+    creationflags = (getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                     if os.name == "nt" else 0)
+    proc = None
     try:
-        out = subprocess.run([str(p), "--version"], capture_output=True,
-                             text=True, timeout=10,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0)
-        text = (out.stdout or out.stderr).strip().splitlines()[0] if out.returncode == 0 else ""
+        proc = subprocess.Popen(
+            [str(p), "--version"], stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+            errors="replace", creationflags=creationflags)
+        deadline = time.monotonic() + VERSION_TIMEOUT
+        while True:
+            if cancel is not None and cancel.is_set():
+                proc.kill()
+                try:
+                    proc.wait(timeout=1.0)
+                except subprocess.TimeoutExpired:
+                    pass
+                raise Cancelled()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                proc.kill()
+                try:
+                    proc.wait(timeout=1.0)
+                except subprocess.TimeoutExpired:
+                    pass
+                return ""
+            try:
+                out, _ = proc.communicate(timeout=min(0.1, remaining))
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        raw = out or ""
+        text = raw.strip().splitlines()[0] if proc.returncode == 0 and raw.strip() else ""
+    except Cancelled:
+        raise
     except (OSError, subprocess.SubprocessError, IndexError):
         return ""
+    finally:
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.kill()
+                proc.wait(timeout=1.0)
+            except Exception:  # noqa: BLE001
+                pass
     if key and text:
         _store_version(key, text)
     return text
@@ -291,9 +381,10 @@ class DufsInstall:
         return parse_version(self.version)
 
 
-def describe(path: Path | None) -> DufsInstall | None:
+def describe(path: Path | None,
+             cancel: threading.Event | None = None) -> DufsInstall | None:
     """把路径与版本探测合并成一个结果；路径为空时返回 None。"""
     if path is None:
         return None
     p = Path(path)
-    return DufsInstall(p, version(p))
+    return DufsInstall(p, version(p, cancel=cancel))

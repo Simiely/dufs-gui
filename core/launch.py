@@ -75,6 +75,7 @@ def build_launch_plan(
     config_path: str = "config.json",
     diagnose_skin: bool = True,
     skin_probe: Callable[[str | None], tuple[bool, str]] = verify_assets_dir,
+    errors: tuple[str, ...] | None = None,
 ) -> LaunchPlan:
     """生成启动计划。
 
@@ -142,7 +143,7 @@ def build_launch_plan(
     auth_log = f"访问口令：已启用（用户名 {user}）" if cfg.auth_pass else ""
 
     return LaunchPlan(
-        errors=tuple(cfg.validate()),
+        errors=tuple(errors) if errors is not None else tuple(cfg.validate()),
         binary=Path(binary) if binary is not None else None,
         args=args,
         fallback_args=fallback_args,
@@ -159,11 +160,13 @@ def build_launch_plan(
     )
 
 
-def build_launch_plans(cfg: ServerConfig, **kwargs) -> LaunchGroup:
+def build_launch_plans(cfg: ServerConfig, *, diagnose_skin: bool = True,
+                       **kwargs) -> LaunchGroup:
     """为每个监听地址生成一份独立计划（多进程共享同一端口/目录/参数）。
 
     皮肤诊断只做一次（取第一个地址），避免日志重复；其余地址只做参数生成。
     每个计划里的 -b 只包含自己的地址，便于按地址独立启动与报错。
+    默认完整诊断；界面不再调用本函数，只有工作线程在启动前构建计划。
     """
     from dataclasses import replace
 
@@ -173,13 +176,11 @@ def build_launch_plans(cfg: ServerConfig, **kwargs) -> LaunchGroup:
         return LaunchGroup(errors=errors)
 
     kwargs = dict(kwargs)
-    kwargs["diagnose_skin"] = True
     plans: list[LaunchPlan] = []
     for index, bind in enumerate(binds):
         sub = replace(cfg, bind=bind, binds=[bind])
-        if index > 0:
-            kwargs["diagnose_skin"] = False
-        plans.append(build_launch_plan(sub, **kwargs))
+        kwargs["diagnose_skin"] = bool(diagnose_skin and index == 0)
+        plans.append(build_launch_plan(sub, errors=errors, **kwargs))
 
     first = plans[0]
     return LaunchGroup(

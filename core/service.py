@@ -17,12 +17,14 @@ from enum import Enum
 from typing import Callable
 
 from . import dufsbin, webtweak
+from .cancel import Cancelled, check
 from .config import ServerConfig, config_file
 from .dufsbin import webui_dir
 from .events import (ErrorOccurred, EventBus, HealthChanged, Log,
                      ProcessExited, ServiceEvent, StartFinished,
                      StateChanged, Stopped)
-from .instances import InstanceManager, InstanceStatus, InstanceView
+from .instances import (CANCELED_SUMMARY, InstanceManager, InstanceStatus,
+                        InstanceView)
 from .launch import build_launch_plans
 from .runtime import DufsRuntime
 
@@ -64,6 +66,9 @@ SERVICE_STATUS_TEXT = {
     ServiceStatus.FAILED: "启动失败",
 }
 
+#: 后台工作线程不可恢复异常时的终态文案；与「启动失败」区分
+FATAL_STATUS_TEXT = "后台服务异常，请重启程序"
+
 
 @dataclass(frozen=True)
 class ServiceSnapshot:
@@ -82,6 +87,7 @@ class ServiceSnapshot:
     runtime_path: str
     runtime_version: str
     runtime_checked: bool
+    fatal: bool = False
 
 
 @dataclass
@@ -99,6 +105,7 @@ class _StartCmd:
     cfg: ServerConfig
     labels: dict[str, str]
     auth_log: str = ""
+    cancel: threading.Event | None = None
 
 
 @dataclass(frozen=True)
@@ -114,6 +121,7 @@ class _ShutdownCmd:
 @dataclass(frozen=True)
 class _AdoptCmd:
     path: str
+    cancel: threading.Event | None = None
 
 
 class Service:
@@ -138,6 +146,7 @@ class Service:
         factory = manager_factory or (lambda bus: InstanceManager(bus))
         self._manager = factory(self._inbound)
         self._healths: list[tuple[str, object]] = []
+        self._retiring: list[object] = []
         self._starting = False
         self._start_cfg: ServerConfig | None = None
         self._status = ServiceStatus.IDLE
@@ -146,6 +155,11 @@ class Service:
         self._runtime_checked = False
         self._closing = False
         self._worker_done = False
+        self._fatal = False
+        self._cancel_lock = threading.Lock()
+        self._current_cancel: threading.Event | None = None
+        self._adopt_cancels: list[threading.Event] = []
+        self._shutdown = threading.Event()
         self._snapshot = self._make_snapshot()
         self._worker = threading.Thread(
             target=self._run, name="dufs-service", daemon=True)
@@ -173,16 +187,19 @@ class Service:
     # ---------------- 界面线程：非阻塞命令 ----------------
     def request_start(self, cfg: ServerConfig, labels: dict[str, str] | None = None,
                       *, port_error: str = "", hooks: Hooks) -> bool:
-        """界面线程只做校验与确认，重活交给工作线程；返回是否已提交。"""
+        """界面线程只做纯内存校验与确认，文件/皮肤/子进程重活交给工作线程。"""
         snap = self._snapshot
+        if snap.fatal:
+            self._outbound.emit(Log("后台服务已异常停止，请重启程序"))
+            return False
         if snap.busy or snap.starting or snap.stopping:
             return False
         if not cfg.effective_binds():
             self._outbound.emit(Log("未选择任何共享网卡，已取消启动"))
             return False
 
-        group = build_launch_plans(cfg, diagnose_skin=False)
-        errs = list(group.errors)
+        # UI 线程只跑纯内存规则；目录/皮肤/证书存在性等 I/O 校验在 worker 里做
+        errs = list(cfg.validate_pure())
         if port_error:
             errs.insert(0, port_error)
         if errs:
@@ -208,27 +225,54 @@ class Service:
                 return False
             self.request_adopt(path)
 
+        cancel = threading.Event()
+        with self._cancel_lock:
+            if self._current_cancel is not None:
+                return False
+            self._current_cancel = cancel
         self._post(_StartCmd(
             cfg=replace(cfg, binds=list(cfg.binds)),
             labels=dict(labels or {}),
-            auth_log=group.auth_log))
+            cancel=cancel))
         return True
 
     def request_stop(self) -> bool:
         snap = self._snapshot
-        if snap.stopping or not snap.busy:
+        with self._cancel_lock:
+            cancel = self._current_cancel
+        busy = snap.busy or snap.starting or cancel is not None
+        if snap.fatal or snap.stopping or not busy:
             return False
+        if cancel is not None:
+            cancel.set()
         self._post(_StopCmd())
         return True
 
     def request_adopt(self, path: str) -> None:
         if path:
-            self._post(_AdoptCmd(str(path)))
+            cancel = threading.Event()
+            with self._cancel_lock:
+                self._adopt_cancels.append(cancel)
+            self._post(_AdoptCmd(str(path), cancel=cancel))
 
     def request_shutdown(self) -> None:
-        """关闭窗口时调用：不等待子进程/探测线程，后台负责收尾。"""
+        """关闭窗口时调用：先取消进行中的操作，再投递收尾命令。"""
         self._closing = True
+        self._shutdown.set()
+        with self._cancel_lock:
+            cancels = ([self._current_cancel] if self._current_cancel
+                       else []) + list(self._adopt_cancels)
+        for cancel in cancels:
+            cancel.set()
         self._post(_ShutdownCmd())
+
+    def wait_closed(self, timeout: float = 2.0) -> bool:
+        """等待工作线程优雅退出；返回 True 表示已退出。"""
+        worker = self._worker
+        if worker is not None and worker.is_alive() \
+                and worker is not threading.current_thread():
+            worker.join(timeout=max(0.0, timeout))
+        return not worker.is_alive()
 
     # ---------------- 界面线程：事件泵 ----------------
     def drain(self, max_events: int = 400) -> list[ServiceEvent]:
@@ -258,14 +302,24 @@ class Service:
             self._locate_runtime()
             while not self._worker_done:
                 self._drain_inbound()
+                self._reap_health()
                 self._drain_commands()
                 if self._worker_done:
                     break
                 self._wake.wait(WORKER_POLL)
                 self._wake.clear()
         except Exception as e:  # noqa: BLE001 - 后台线程异常不能静默消失
+            self._starting = False
+            self._start_cfg = None
+            self._fatal = True
+            self._set_status(ServiceStatus.FAILED, Level.ERR, FATAL_STATUS_TEXT)
+            try:
+                self._publish()
+            except Exception:  # noqa: BLE001
+                pass
             self._outbound.emit(ErrorOccurred(
                 "后台服务出错", f"{type(e).__name__}: {e}"))
+            self._outbound.emit(StateChanged("fatal"))
             try:
                 from . import crashlog
                 crashlog.write_report("后台服务线程异常", traceback.format_exc())
@@ -274,7 +328,9 @@ class Service:
 
     def _locate_runtime(self) -> None:
         try:
-            self._runtime.locate()
+            self._runtime.locate(cancel=self._shutdown)
+        except Cancelled:
+            return
         except Exception as e:  # noqa: BLE001
             self._outbound.emit(Log(f"定位 dufs 失败：{type(e).__name__}: {e}"))
         self._runtime_checked = True
@@ -305,7 +361,7 @@ class Service:
         elif isinstance(cmd, _StopCmd):
             self._do_stop()
         elif isinstance(cmd, _AdoptCmd):
-            self._do_adopt(cmd.path)
+            self._do_adopt(cmd)
         elif isinstance(cmd, _ShutdownCmd):
             self._do_shutdown()
 
@@ -314,7 +370,17 @@ class Service:
             event = self._inbound.get_control_nowait()
             if event is None:
                 break
-            self._handle_event(event)
+            try:
+                self._handle_event(event)
+            except Exception as e:  # noqa: BLE001 - 单条事件异常不能杀死工作线程
+                self._outbound.emit(ErrorOccurred(
+                    "后台事件处理失败", f"{type(e).__name__}: {e}"))
+                try:
+                    from . import crashlog
+                    crashlog.write_report("后台事件处理失败",
+                                          traceback.format_exc())
+                except Exception:  # noqa: BLE001
+                    pass
         forwarded = 0
         while forwarded < LOG_FORWARD_MAX:
             line = self._inbound.get_log_nowait()
@@ -364,36 +430,58 @@ class Service:
             runtime_path=str(info.path) if info else "",
             runtime_version=info.version if info else "",
             runtime_checked=self._runtime_checked,
+            fatal=self._fatal,
         )
 
     def _publish(self) -> None:
         self._snapshot = self._make_snapshot()
 
     # ---------------- 启动 ----------------
+    def _clear_cancel(self, cancel: threading.Event | None = None) -> None:
+        with self._cancel_lock:
+            if cancel is None or self._current_cancel is cancel:
+                self._current_cancel = None
+
     def _do_start(self, cmd: _StartCmd) -> None:
+        cancel = cmd.cancel
         if self._starting:
+            self._clear_cancel(cancel)
+            return
+        if cancel is not None and cancel.is_set():
+            self._clear_cancel(cancel)
+            self._log("已取消启动")
+            self._outbound.emit(StartFinished(""))
             return
         self._starting = True
         self._start_cfg = cmd.cfg
         self._set_status(ServiceStatus.STARTING, Level.WARN)
-        self._stop_health()
+        self._stop_health(wait=True)
         self._publish()
         self._outbound.emit(StateChanged("starting"))
         try:
             self._preflight_and_start(cmd)
+        except Cancelled:
+            self._on_start_cancelled(cancel)
         except Exception as e:  # noqa: BLE001 - 线程里的异常会静默消失
+            try:
+                self._manager.stop()
+            except Exception:  # noqa: BLE001
+                pass
             self._on_start_done(f"启动异常：{type(e).__name__}: {e}")
 
     def _preflight_and_start(self, cmd: _StartCmd) -> None:
         cfg = cmd.cfg
+        cancel = cmd.cancel
+        check(cancel)
         if cmd.auth_log:
             self._log(cmd.auth_log)
 
-        info = self._runtime.ensure()
+        info = self._runtime.ensure(cancel=cancel)
+        check(cancel)
         if info is None:
             self._outbound.emit(ErrorOccurred(
                 "缺少 dufs", "没有找到 dufs 可执行文件，请在高级设置中选择。"))
-            self._cancel_start("未找到 dufs 可执行文件，已取消启动")
+            self._cancel_start("未找到 dufs 可执行文件，已取消启动", cancel)
             return
 
         # 网页标题/favicon：复制皮肤到用户目录再注入，不改仓库/fetch 产物
@@ -401,7 +489,8 @@ class Service:
         skin_dir = self.skin_dir(cfg)
         if cfg.custom_ui:
             overlay = webtweak.prepare_overlay(
-                skin_dir, cfg.web_title, cfg.favicon_path)
+                skin_dir, cfg.web_title, cfg.favicon_path, cancel=cancel)
+            check(cancel)
             for note in overlay.notes:
                 self._log(f"[网页] {note}")
             if overlay.assets_dir:
@@ -412,22 +501,31 @@ class Service:
             launch_cfg, binary=info.path, dufs_version=self._runtime.semver,
             skin_dir=skin_dir, skin_version=dufsbin.assets_version(),
             config_path=str(config_file()))
+        check(cancel)
         if group.errors:
             self._outbound.emit(ErrorOccurred("配置有误", "\n".join(group.errors)))
-            self._cancel_start("")
+            self._cancel_start("", cancel)
             return
+        if group.auth_log:
+            self._log(group.auth_log)
         for line in group.skin_logs:
             self._log(line)
         for plan in group.plans:
             self._log(f"[命令] {plan.bind}:{plan.port}  {plan.command}")
 
         summary = self._manager.start(
-            info.path, tuple(group.plans), cmd.labels, wait=self._wait)
-        self._on_start_done(summary)
+            info.path, tuple(group.plans), cmd.labels, wait=self._wait,
+            cancel=cancel)
+        check(cancel)
+        if summary == CANCELED_SUMMARY:
+            raise Cancelled()
+        self._on_start_done(summary, cancel)
 
-    def _cancel_start(self, line: str = "") -> None:
+    def _cancel_start(self, line: str = "",
+                      cancel: threading.Event | None = None) -> None:
         self._starting = False
         self._start_cfg = None
+        self._clear_cancel(cancel)
         self._set_status(ServiceStatus.IDLE, Level.IDLE)
         if line:
             self._log(line)
@@ -435,12 +533,32 @@ class Service:
         self._outbound.emit(StateChanged("start_cancelled"))
         self._outbound.emit(StartFinished(""))
 
-    def _on_start_done(self, summary: str) -> None:
+    def _on_start_cancelled(self, cancel: threading.Event | None = None) -> None:
+        self._log("已取消启动")
+        try:
+            self._manager.stop()
+        except Exception:  # noqa: BLE001
+            pass
+        self._starting = False
+        self._start_cfg = None
+        self._clear_cancel(cancel)
+        self._set_status(ServiceStatus.IDLE, Level.IDLE)
+        self._publish()
+        self._outbound.emit(StateChanged("start_cancelled"))
+        self._outbound.emit(StartFinished(CANCELED_SUMMARY))
+
+    def _on_start_done(self, summary: str,
+                       cancel: threading.Event | None = None) -> None:
+        if cancel is None:
+            with self._cancel_lock:
+                cancel = self._current_cancel
         if not self._starting:
+            self._clear_cancel(cancel)
             return
         self._starting = False
         cfg = self._start_cfg or ServerConfig()
         self._start_cfg = None
+        self._clear_cancel(cancel)
         self._log(summary)
 
         running = len(self._manager.running_states)
@@ -475,7 +593,7 @@ class Service:
         self._set_status(ServiceStatus.STOPPING, Level.WARN)
         self._publish()
         self._outbound.emit(StateChanged("stopping"))
-        self._stop_health()
+        self._stop_health(wait=True)
         self._manager.stop()
         self._set_status(ServiceStatus.IDLE, Level.IDLE)
         self._log("已停止服务")
@@ -487,25 +605,32 @@ class Service:
         self._starting = False
         self._start_cfg = None
         try:
-            self._stop_health()
+            self._stop_health(wait=True)
             self._manager.stop()
         finally:
             self._worker_done = True
 
     # ---------------- 更换 dufs ----------------
-    def _do_adopt(self, path: str) -> None:
+    def _do_adopt(self, cmd: _AdoptCmd) -> None:
+        cancel = cmd.cancel
         try:
-            info = self._runtime.adopt(path)
+            info = self._runtime.adopt(cmd.path, cancel=cancel)
+        except Cancelled:
+            self._log("已取消更换 dufs")
         except (OSError, ValueError) as e:
             self._outbound.emit(ErrorOccurred("无法使用", str(e)))
-            return
-        self._log(f"已更换 dufs：{info.path}")
-        self._publish()
-        self._outbound.emit(StateChanged("runtime"))
+        else:
+            self._log(f"已更换 dufs：{info.path}")
+            self._publish()
+            self._outbound.emit(StateChanged("runtime"))
+        finally:
+            with self._cancel_lock:
+                if cancel in self._adopt_cancels:
+                    self._adopt_cancels.remove(cancel)
 
     # ---------------- 健康检查 ----------------
     def _start_health(self, cfg: ServerConfig) -> None:
-        self._stop_health()
+        self._stop_health(wait=True)
         # 启动时才加载 health（会拉入 http.client/ssl），保持冷启动导入轻量
         factory = self._health_factory
         if factory is None:
@@ -526,29 +651,41 @@ class Service:
             self._log(f"健康检查：每 {first.interval:g}s HEAD 每个地址"
                       f"（连续 {first.failure_threshold} 次失败判无响应）")
 
-    def _stop_health(self) -> None:
-        """并行停止全部健康探测，共享一个总预算（不按地址数叠加等待）。"""
+    def _stop_health(self, wait: bool = False) -> None:
+        """先向全部探测器发停止信号，再按需共享一个总预算等待；零额外线程。"""
         monitors = [m for _, m in self._healths]
         self._healths = []
         if not monitors:
             return
-        threads = []
         for monitor in monitors:
-            t = threading.Thread(
-                target=self._stop_monitor, args=(monitor,),
-                name="dufs-health-stop", daemon=True)
-            t.start()
-            threads.append(t)
-        deadline = time.monotonic() + HEALTH_STOP_TIMEOUT
-        for t in threads:
-            t.join(timeout=max(0.0, deadline - time.monotonic()))
+            try:
+                if hasattr(monitor, "request_stop"):
+                    monitor.request_stop()
+                else:
+                    monitor.stop(timeout=0.0)
+            except Exception:  # noqa: BLE001 - 单个探测器失败不影响其他
+                pass
+            self._retiring.append(monitor)
+        if wait:
+            self._reap_health(time.monotonic() + HEALTH_STOP_TIMEOUT)
 
-    @staticmethod
-    def _stop_monitor(monitor) -> None:
-        try:
-            monitor.stop(timeout=HEALTH_STOP_TIMEOUT)
-        except Exception:  # noqa: BLE001 - 单个探测器失败不影响其他
-            pass
+    def _reap_health(self, deadline: float | None = None) -> None:
+        """顺带回收已发停止信号的探测器；不阻塞工作线程。"""
+        if not self._retiring:
+            return
+        keep = []
+        for monitor in self._retiring:
+            timeout = 0.0
+            if deadline is not None:
+                timeout = max(0.0, deadline - time.monotonic())
+            try:
+                alive = (bool(monitor.join(timeout))
+                         if hasattr(monitor, "join") else False)
+            except Exception:  # noqa: BLE001
+                alive = False
+            if alive and (deadline is None or time.monotonic() < deadline):
+                keep.append(monitor)
+        self._retiring = keep
 
     def _on_health(self, ok: bool, bind: str, detail: str) -> None:
         state = next((s for s in self._manager.states if s.bind == bind), None)

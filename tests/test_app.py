@@ -83,6 +83,9 @@ class FakeService:
     def request_shutdown(self):
         self.shutdown_calls += 1
 
+    def wait_closed(self, timeout=2.0):
+        return True
+
 
 def fake_interfaces():
     return [
@@ -268,6 +271,18 @@ class FormAndRenderTest(AppTestBase):
         gui._render()
         self.assertEqual(gui.detail_text.get("1.0", "end").strip(), "")
 
+    def test_fatal_state_disables_controls_and_shows_message(self):
+        gui = self.make_gui()
+        self.fake.snap = make_snap(
+            status=ServiceStatus.FAILED, status_text="后台服务异常，请重启程序",
+            level=Level.ERR, fatal=True)
+        gui._render()
+        self.assertEqual(gui.v_status.get(), "后台服务异常，请重启程序")
+        self.assertEqual(str(gui.btn_start.cget("state")), "disabled")
+        self.assertEqual(str(gui.btn_stop.cget("state")), "disabled")
+        for w in gui.config_widgets:
+            self.assertEqual(str(w.cget("state")), "disabled")
+
     def test_sync_runtime_waits_then_logs_once_and_updates_on_adopt(self):
         self.loaded = AppConfig()
         fake = FakeService()
@@ -335,6 +350,11 @@ class ActionsTest(AppTestBase):
         self.assertEqual(port_error, "")
         self.assertEqual(gui.v_status.get(), "启动中…")
         self.assertEqual(str(gui.btn_start.cget("state")), "disabled")
+        self.assertEqual(str(gui.btn_stop.cget("state")), "normal",
+                         "启动中也必须允许取消/停止")
+        gui._stop()
+        self.assertEqual(self.fake.stop_calls, 1)
+        self.assertEqual(gui.v_status.get(), "停止中…")
         self.assertEqual(str(gui.btn_stop.cget("state")), "disabled")
 
     def test_start_rejected_does_not_set_pending(self):

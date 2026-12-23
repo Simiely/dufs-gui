@@ -4,6 +4,13 @@ from __future__ import annotations
 
 import errno
 import socket
+import threading
+import time
+
+#: 本机地址枚举含 UDP 探测 + getaddrinfo；短期缓存避免预览/启动反复系统调用
+LOCAL_IPS_TTL = 5.0
+_local_ips_lock = threading.Lock()
+_local_ips_cache: tuple[float, list[str]] | None = None
 
 
 def _normalize_host(host: str) -> str:
@@ -18,17 +25,33 @@ def _family(host: str) -> int:
     return socket.AF_INET6 if ":" in host else socket.AF_INET
 
 
+def clear_local_ips_cache() -> None:
+    """主动失效缓存（刷新网卡列表后调用）。"""
+    global _local_ips_cache
+    with _local_ips_lock:
+        _local_ips_cache = None
+
+
 def local_ips() -> list[str]:
-    """枚举本机可用于局域网访问的非回环 IPv4 地址。"""
+    """枚举本机可用于局域网访问的非回环 IPv4 地址（5s TTL 缓存）。"""
+    global _local_ips_cache
+    now = time.monotonic()
+    with _local_ips_lock:
+        cached = _local_ips_cache
+        if cached is not None and now - cached[0] < LOCAL_IPS_TTL:
+            return list(cached[1])
+
     ips: set[str] = set()
 
     # 通过 UDP connect 探测默认出口网卡（最可靠，不需要真的发包）
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.settimeout(0.2)
-        s.connect(("223.5.5.5", 80))
-        ips.add(s.getsockname()[0])
-        s.close()
+        try:
+            s.settimeout(0.2)
+            s.connect(("223.5.5.5", 80))
+            ips.add(s.getsockname()[0])
+        finally:
+            s.close()
     except OSError:
         pass
 
@@ -40,7 +63,10 @@ def local_ips() -> list[str]:
 
     ips.discard("127.0.0.1")
     ips.discard("0.0.0.0")
-    return sorted(ips, key=lambda x: tuple(int(p) for p in x.split(".")))
+    result = sorted(ips, key=lambda x: tuple(int(p) for p in x.split(".")))
+    with _local_ips_lock:
+        _local_ips_cache = (time.monotonic(), list(result))
+    return result
 
 
 def port_in_use(port: int, host: str = "127.0.0.1") -> bool:

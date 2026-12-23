@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from collections import deque
 from typing import IO
 
@@ -253,32 +254,44 @@ class DufsProcess:
         """返回最近若干行输出（启动失败时展示给用户）。"""
         return "\n".join(list(self.recent)[-limit:]).strip()
 
-    def wait_ready(self, port: int, host: str, timeout: float = 8.0) -> bool:
-        """等待端口就绪；若进程提前退出则立即返回 False。
+    def wait_ready(self, port: int, host: str, timeout: float = 8.0,
+                   *, cancel: threading.Event | None = None,
+                   deadline: float | None = None) -> bool | None:
+        """等待端口就绪；进程提前退出返回 False，被取消返回 None。
 
-        单纯轮询端口有两个毛病：进程秒退时要白等一整个超时；
-        真实启动慢时又可能误判。这里两者都兼顾。
+        使用单调时钟计算截止时间：系统校时不会拉长/缩短等待。轮询 sleep 改为
+        cancel.wait，取消时最多等一个探测间隔即可退出；多地址可共享 deadline。
         """
-        import time
+        import socket
 
-        deadline = time.time() + timeout
-        while time.time() < deadline:
+        if deadline is None:
+            deadline = time.monotonic() + timeout
+        while True:
+            if cancel is not None and cancel.is_set():
+                return None
+            now = time.monotonic()
+            if now >= deadline:
+                return False
             if self.proc is None:
                 return False
             if self.proc.poll() is not None:
                 return False  # 已经死了，不用再等
             sock = None
             try:
-                import socket
                 fam = socket.AF_INET6 if ":" in host else socket.AF_INET
                 sock = socket.socket(fam, socket.SOCK_STREAM)
-                sock.settimeout(0.3)
+                remaining = max(0.01, deadline - time.monotonic())
+                sock.settimeout(min(0.3, remaining))
                 if sock.connect_ex((host.strip("[]"), port)) == 0:
                     # 端口通 ≠ dufs 通：同端口可能有别的进程在 listen（探测后被人
                     # 抢绑、或降级重试撞上占用者），dufs 自己反而因 bind 失败秒退。
                     # 给它一个落定窗口再确认还活着——实测绑定失败约 30ms 退出，
                     # 不确认就会把别人的监听谎报成"降级启动成功"。
-                    time.sleep(0.12)
+                    if cancel is not None:
+                        if cancel.wait(0.12):
+                            return None
+                    else:
+                        time.sleep(0.12)
                     if self.proc is None or self.proc.poll() is not None:
                         return False
                     return True
@@ -290,8 +303,15 @@ class DufsProcess:
                         sock.close()
                     except OSError:
                         pass
-            time.sleep(0.15)
-        return False
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            delay = min(0.15, remaining)
+            if cancel is not None:
+                if cancel.wait(delay):
+                    return None
+            else:
+                time.sleep(delay)
 
     @property
     def running(self) -> bool:
@@ -388,20 +408,54 @@ class DufsProcess:
             self._job.close()
             self._job = None
 
-    def stop(self, timeout: float = 5.0) -> None:
-        if not self.proc:
+    def signal_terminate(self) -> None:
+        """发送 terminate 信号但不等待；供多实例共享 deadline 时先统一发信号。"""
+        proc = self.proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+
+    def finish_stop(self, deadline: float | None = None) -> None:
+        """等待已发信号的进程退出并在截止时间后兜底 kill，随后收尾 Job/reader。"""
+        proc = self.proc
+        if proc is None:
             self._close_job()
             return
-        proc, self.proc = self.proc, None
+        self.proc = None
         if os.name != "nt":
             _POSIX_CHILDREN.discard(proc)
         if proc.poll() is None:
-            proc.terminate()
+            if deadline is None:
+                timeout = 5.0
+            else:
+                timeout = max(0.0, deadline - time.monotonic())
             try:
                 proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
-                proc.kill()
-        if self._reader and self._reader.is_alive():
-            self._reader.join(timeout=1.0)
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                try:
+                    proc.wait(timeout=0.2)
+                except subprocess.TimeoutExpired:
+                    pass
+        reader, self._reader = self._reader, None
+        if reader is not None and reader.is_alive() \
+                and reader is not threading.current_thread():
+            timeout = (1.0 if deadline is None
+                       else max(0.0, deadline - time.monotonic()))
+            reader.join(timeout=timeout)
         # 关闭 Job 句柄：即使上面的 terminate 失败，内核也会结束作业内所有进程
         self._close_job()
+
+    def stop(self, timeout: float = 5.0, deadline: float | None = None) -> None:
+        if not self.proc:
+            self._close_job()
+            return
+        if deadline is None:
+            deadline = time.monotonic() + timeout
+        self.signal_terminate()
+        self.finish_stop(deadline)

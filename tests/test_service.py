@@ -42,13 +42,21 @@ class FakeProc:
         self.stopped = False
         self.stop_delay = stop_delay
         self.stop_thread = ""
+        self.signal_thread = ""
 
-    def stop(self):
+    def signal_terminate(self):
+        self.signal_thread = threading.current_thread().name
+
+    def finish_stop(self, deadline=None):
         if self.stop_delay:
             time.sleep(self.stop_delay)
         self.stop_thread = threading.current_thread().name
         self.stopped = True
         self.running = False
+
+    def stop(self):
+        self.signal_terminate()
+        self.finish_stop()
 
     def recent_output(self, _lines=0):
         return ""
@@ -72,20 +80,25 @@ class FakeRuntime:
         self.located = False
         self.adopted: list[str] = []
 
-    def locate(self):
+    def locate(self, cancel=None):
         if self.locate_delay:
-            time.sleep(self.locate_delay)
+            if cancel is not None:
+                if cancel.wait(self.locate_delay):
+                    from core.cancel import Cancelled
+                    raise Cancelled()
+            else:
+                time.sleep(self.locate_delay)
         self.located = True
         return self.info
 
-    def ensure(self):
+    def ensure(self, cancel=None):
         if self.ensure_delay:
             time.sleep(self.ensure_delay)
         if self.ensure_none:
             self.info = None
         return self.info
 
-    def adopt(self, path):
+    def adopt(self, path, cancel=None):
         self.adopted.append(str(path))
         if self.adopt_error is not None:
             raise self.adopt_error
@@ -142,13 +155,16 @@ class FakeManager:
         lines = [f"{s.display}：{s.detail or '未知原因'}" for s in self.failed_states()]
         return "\n".join(lines) or "没有失败项"
 
-    def start(self, binary, plans, labels=None, wait=0.0):
+    def start(self, binary, plans, labels=None, wait=0.0, cancel=None):
         self.start_thread = threading.current_thread().name
         self.start_args = (binary, plans, labels, wait)
         self.stopped = False
         self.states = []
         if self.start_delay:
-            time.sleep(self.start_delay)
+            if cancel is not None and cancel.wait(self.start_delay):
+                return "已取消启动"
+            if cancel is None:
+                time.sleep(self.start_delay)
         if self.raise_start is not None:
             raise self.raise_start
         if self._on_start is not None:
@@ -183,10 +199,18 @@ class FakeMonitor:
     def start(self):
         self.started = True
 
-    def stop(self, timeout=0.0):
-        if self.stop_delay:
-            time.sleep(self.stop_delay)
+    def request_stop(self):
         self.stopped = True
+
+    def join(self, timeout=None):
+        if self.stop_delay:
+            time.sleep(self.stop_delay if timeout is None
+                       else min(self.stop_delay, timeout))
+        return False
+
+    def stop(self, timeout=0.0):
+        self.request_stop()
+        self.join(timeout)
         self.stop_timeout = timeout
 
 
@@ -473,11 +497,55 @@ class StartValidationTest(ServiceTestBase):
             while time.monotonic() < deadline and not events:
                 events.extend(svc.drain(400))
                 time.sleep(0.005)
+            snap = svc.snapshot()
+            spy = HooksSpy()
+            self.assertFalse(svc.request_start(self.cfg(), hooks=spy.hooks()))
+            events.extend(svc.drain(400))
         errs = [e for e in events if e.__class__.__name__ == "ErrorOccurred"]
         self.assertTrue(errs)
         self.assertEqual(errs[0].title, "后台服务出错")
         self.assertIn("RuntimeError: 早期失败", errs[0].message)
         self.assertTrue(report.called)
+        self.assertIs(snap.status, ServiceStatus.FAILED)
+        self.assertTrue(snap.fatal)
+        self.assertIn("请重启程序", snap.status_text)
+        self.assertIsNone(manager.start_args)
+
+    def test_start_missing_directory_error_arrives_from_worker(self):
+        h = self.make()
+        missing = str(Path(self.share) / "missing")
+        spy = HooksSpy()
+        # 目录存在性属 I/O，不在界面线程同步校验；由工作线程报错
+        self.assertTrue(h.svc.request_start(
+            self.cfg(share_path=missing), hooks=spy.hooks()))
+        self.assertEqual(spy.errors, [])
+        events = self.drain_until(
+            h, lambda es: any(isinstance(e, StartFinished) for e in es))
+        errs = [e for e in events if e.__class__.__name__ == "ErrorOccurred"]
+        self.assertTrue(errs)
+        self.assertEqual(errs[0].title, "配置有误")
+        self.assertIn("目录不存在", errs[0].message)
+        self.assertIs(h.svc.snapshot().status, ServiceStatus.IDLE)
+        self.assertFalse(h.svc.snapshot().starting)
+
+    def test_start_builds_plans_only_on_worker_thread(self):
+        from core import service as service_mod
+        h = self.make()
+        h.manager._on_start = lambda m: m.states.append(running_state())
+        threads = []
+        real = service_mod.build_launch_plans
+
+        def wrapped(*args, **kwargs):
+            threads.append(threading.current_thread().name)
+            return real(*args, **kwargs)
+
+        with mock.patch.object(service_mod, "build_launch_plans", side_effect=wrapped):
+            self.assertTrue(h.svc.request_start(
+                self.cfg(), hooks=HooksSpy().hooks()))
+            self.drain_until(
+                h, lambda es: any(isinstance(e, StartFinished) for e in es))
+        self.assertEqual(threads, ["dufs-service"],
+                         "启动计划构建/文件检查只能在服务工作线程执行")
 
 
 class StartFlowTest(ServiceTestBase):
@@ -697,9 +765,54 @@ class StopFlowTest(ServiceTestBase):
         logs = [e.text for e in events if isinstance(e, Log)]
         self.assertIn("已停止服务", logs)
 
+    def test_stop_during_slow_start_cancels_promptly(self):
+        h = self.make()
+        h.manager.start_delay = 0.8
+        h.manager._on_start = lambda m: m.states.append(running_state())
+        self.assertTrue(h.svc.request_start(self.cfg(), hooks=HooksSpy().hooks()))
+        self.assertTrue(wait_until(lambda: h.svc.snapshot().starting, 2.0))
+        t0 = time.perf_counter()
+        self.assertTrue(h.svc.request_stop())
+        events = self.drain_until(
+            h, lambda es: any(isinstance(e, Stopped) for e in es), 2.0)
+        elapsed = time.perf_counter() - t0
+        self.assertTrue(any(isinstance(e, Stopped) for e in events))
+        self.assertLess(elapsed, 0.25,
+                        f"取消启动应立即生效，实际等待 {elapsed:.3f}s")
+        self.assertTrue(h.manager.stopped)
+        snap = h.svc.snapshot()
+        self.assertIs(snap.status, ServiceStatus.IDLE)
+        self.assertFalse(snap.starting)
+        self.assertFalse(snap.busy)
+        self.assertTrue(h.svc._worker.is_alive())
+
+    def test_shutdown_during_runtime_locate_cancels_and_exits(self):
+        h = self.make(runtime=FakeRuntime(locate_delay=2.0))
+        time.sleep(0.05)
+        t0 = time.perf_counter()
+        h.svc.request_shutdown()
+        self.assertTrue(h.svc.wait_closed(1.0))
+        elapsed = time.perf_counter() - t0
+        self.assertLess(elapsed, 0.35,
+                        f"关闭应取消运行环境定位，实际 {elapsed:.3f}s")
+
+    def test_shutdown_during_slow_start_cancels_and_exits(self):
+        h = self.make()
+        h.manager.start_delay = 2.0
+        h.manager._on_start = lambda m: m.states.append(running_state())
+        self.assertTrue(h.svc.request_start(self.cfg(), hooks=HooksSpy().hooks()))
+        self.assertTrue(wait_until(lambda: h.svc.snapshot().starting, 2.0))
+        t0 = time.perf_counter()
+        h.svc.request_shutdown()
+        self.assertTrue(h.svc.wait_closed(1.0))
+        elapsed = time.perf_counter() - t0
+        self.assertLess(elapsed, 0.35, f"关闭应取消启动并快速退出，实际 {elapsed:.3f}s")
+        self.assertTrue(h.manager.stopped)
+        self.assertFalse(h.manager.running)
+
     def test_stop_health_tolerates_monitor_errors(self):
         class BadMonitor(FakeMonitor):
-            def stop(self, timeout=0.0):
+            def request_stop(self):
                 raise RuntimeError("stop failed")
 
         h = self.make(health_factory=lambda g, e: BadMonitor(g, e))
@@ -794,6 +907,29 @@ class ConcurrencyTest(ServiceTestBase):
                          "实例状态只能由服务工作线程修改")
         self.assertEqual(errors, [])
         self.assertTrue(h.svc._worker.is_alive())
+
+
+class FaultIsolationTest(ServiceTestBase):
+    def test_inbound_event_error_does_not_kill_worker(self):
+        h = self.make()
+        self.start_running(h)
+        with mock.patch("core.crashlog.write_report") as report, \
+                mock.patch.object(h.svc, "_on_health",
+                                  side_effect=RuntimeError("bad event")):
+            h.manager.bus.emit(HealthChanged("127.0.0.1", False, "x"))
+            events = self.drain_until(
+                h, lambda es: any(e.__class__.__name__ == "ErrorOccurred"
+                                  for e in es))
+        errs = [e for e in events if e.__class__.__name__ == "ErrorOccurred"]
+        self.assertTrue(errs)
+        self.assertEqual(errs[0].title, "后台事件处理失败")
+        self.assertIn("RuntimeError: bad event", errs[0].message)
+        self.assertTrue(report.called)
+        self.assertTrue(h.svc._worker.is_alive())
+        # 后续事件仍由同一工作线程处理
+        logs = self.flush(h)
+        self.assertTrue(any(isinstance(e, Log) and e.text == "\u2014flush\u2014"
+                            for e in logs))
 
 
 class HealthTest(ServiceTestBase):
@@ -1146,7 +1282,7 @@ class SingleInstanceTest(unittest.TestCase):
 
 
 class StopOrderTest(unittest.TestCase):
-    """InstanceManager.stop 先关闭共享 Job，再逐个停止进程。"""
+    """InstanceManager.stop 先关闭共享 Job，再统一发信号并等待进程收尾。"""
 
     def test_job_closed_before_process_stop(self):
         from core import instances
@@ -1157,8 +1293,11 @@ class StopOrderTest(unittest.TestCase):
                 order.append("job")
 
         class Proc:
-            def stop(self):
-                order.append("proc")
+            def signal_terminate(self):
+                order.append("proc-signal")
+
+            def finish_stop(self, deadline=None):
+                order.append("proc-finish")
 
         mgr = instances.InstanceManager(EventBus())
         mgr._job = Job()
@@ -1166,7 +1305,7 @@ class StopOrderTest(unittest.TestCase):
             bind="127.0.0.1", label="", url="http://127.0.0.1:1/", port=1,
             status=InstanceStatus.RUNNING, process=Proc())]
         mgr.stop()
-        self.assertEqual(order, ["job", "proc"])
+        self.assertEqual(order, ["job", "proc-signal", "proc-finish"])
         self.assertIsNone(mgr._job)
 
 

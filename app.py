@@ -20,7 +20,7 @@ from core.dufsbin import app_data_dir
 from core.events import (ErrorOccurred, Log, StartFinished, StateChanged,
                          Stopped)
 from core.netif import apply_saved, default_binds, list_interfaces
-from core.netutil import find_free_port, port_in_use
+from core.netutil import clear_local_ips_cache, find_free_port, port_in_use
 from core.service import (SERVICE_STATUS_TEXT, Hooks, Service, ServiceStatus)
 
 #: 日志区保留的最大行数；超出后按 TRIM_CHUNK 批量裁剪，避免每行都删一次
@@ -424,6 +424,7 @@ class PlainGui(tk.Tk):
             return
         before = [item.address for item in self._bind_items]
         selected = self.selected_binds()
+        clear_local_ips_cache()
         items = list_interfaces()
         self._fill_binds(items, selected)
         if [item.address for item in items] != before:
@@ -506,7 +507,8 @@ class PlainGui(tk.Tk):
             self._pending_start = False
         if snap.stopping:
             self._pending_stop = False
-        busy = bool(snap.busy or self._pending_start or self._pending_stop)
+        busy = bool(snap.busy or snap.fatal or self._pending_start
+                    or self._pending_stop)
         if self._pending_stop:
             text = SERVICE_STATUS_TEXT[ServiceStatus.STOPPING]
         elif self._pending_start:
@@ -515,8 +517,9 @@ class PlainGui(tk.Tk):
             text = snap.status_text
         self.v_status.set(text)
         self.btn_start.configure(state="disabled" if busy else "normal")
-        can_stop = (snap.running and not snap.starting and not snap.stopping
-                    and not self._pending_start and not self._pending_stop)
+        can_stop = (not snap.fatal and not snap.stopping and not self._pending_stop
+                    and (self._pending_start or snap.starting
+                         or (snap.running and not self._pending_start)))
         self.btn_stop.configure(state="normal" if can_stop else "disabled")
         self._set_config_enabled(not busy)
         self._render_urls()
@@ -828,6 +831,11 @@ def main() -> None:
     timing.mark("first_frame")
     timing.mark("mainloop")
     app.mainloop()
+    # 窗口销毁后再有界等待工作线程收尾，避免进程退出时 daemon 线程被急停
+    try:
+        app.service.wait_closed(2.0)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 if __name__ == "__main__":

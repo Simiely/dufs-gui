@@ -76,6 +76,27 @@ class AstGateTest(unittest.TestCase):
             if isinstance(node, ast.ImportFrom) and node.module == "tkinter":
                 self.assertEqual([a.name for a in node.names], ["filedialog", "messagebox"])
 
+    def test_ui_start_does_not_build_launch_plans(self):
+        """界面层不得调用启动计划构建（含皮肤目录/文件 stat）；该活归工作线程。"""
+        app_src = (ROOT / "app.py").read_text(encoding="utf-8")
+        self.assertNotIn("build_launch_plan", app_src)
+        tree = ast.parse(app_src)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                self.assertNotEqual(node.module, "core.launch",
+                                    "app.py 不应导入 core.launch")
+        svc_tree = ast.parse((ROOT / "core" / "service.py").read_text(encoding="utf-8"))
+        for cls in [n for n in svc_tree.body
+                    if isinstance(n, ast.ClassDef) and n.name == "Service"]:
+            for fn in [n for n in cls.body
+                       if isinstance(n, ast.FunctionDef)
+                       and n.name == "request_start"]:
+                for sub in ast.walk(fn):
+                    if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
+                        self.assertNotIn(sub.func.attr,
+                                         ("build_launch_plans", "validate"),
+                                         "request_start 只允许纯校验 validate_pure")
+
     def test_qr_dead_code_removed(self):
         self.assertFalse((ROOT / "core" / "qr.py").exists())
         self.assertFalse((ROOT / "tests" / "test_qr.py").exists())

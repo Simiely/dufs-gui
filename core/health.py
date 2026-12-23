@@ -120,12 +120,24 @@ class HealthMonitor:
             name="dufs-health", daemon=True)
         self._thread.start()
 
-    def stop(self, timeout: float = 3.0) -> None:
+    def request_stop(self) -> None:
+        """只发停止信号，不等待；供多探测器共享 deadline 或非阻塞收口。"""
         self._stop.set()
+
+    def join(self, timeout: float | None = None) -> bool:
+        """等待探测线程结束；返回 True 表示线程仍存活。"""
         t = self._thread
         if t is not None and t.is_alive() and t is not threading.current_thread():
             t.join(timeout=timeout)
-        self._thread = None
+        alive = t is not None and t.is_alive()
+        if not alive:
+            self._thread = None
+        return alive
+
+    def stop(self, timeout: float = 3.0) -> None:
+        self.request_stop()
+        if not self.join(timeout=timeout):
+            self._thread = None
 
     def evaluate(self, ok: bool, detail: str) -> tuple[bool, str] | None:
         """状态机：连续失败达到阈值才上报失败；一次成功即恢复。"""

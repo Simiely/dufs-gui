@@ -202,8 +202,8 @@ class ServerConfig:
         host = self._host_for(bind)
         if host in ("0.0.0.0", "::", ""):
             from .netutil import local_ips
-            # 只枚举一次：local_ips() 内含 UDP 探测 + getaddrinfo，
-            # 每次生成 URL 调两遍是纯浪费
+            # local_ips() 内含 UDP 探测 + getaddrinfo，走 netutil 的 TTL 缓存；
+            # 界面预览/渲染反复生成 URL 时不会重复触发系统调用
             ips = local_ips()
             return ips[0] if ips else "127.0.0.1"
         return host
@@ -247,19 +247,15 @@ class ServerConfig:
         return f"{scheme}://{host}:{self.port}{path}/"
 
     # ---------- 校验 ----------
-    def validate(self) -> list[str]:
+    def validate_pure(self) -> list[str]:
+        """纯内存校验：不碰文件系统、不做网络查询，可安全用于界面线程。"""
         errs: list[str] = []
         if not self.share_path.strip():
             errs.append("请先选择要共享的目录")
-        elif not os.path.exists(self.share_path):
-            errs.append(f"目录不存在：{self.share_path}")
         if not (1 <= int(self.port) <= 65535):
             errs.append("端口需在 1-65535 之间")
         if bool(self.tls_cert.strip()) != bool(self.tls_key.strip()):
             errs.append("HTTPS 证书和私钥必须同时填写")
-        for name, val in (("证书", self.tls_cert), ("私钥", self.tls_key)):
-            if val.strip() and not os.path.exists(val):
-                errs.append(f"{name}文件不存在：{val}")
         if self.save_log and not self.log_path.strip():
             errs.append("勾选保存日志后需要指定日志文件路径")
         user = self.auth_user.strip()
@@ -281,15 +277,26 @@ class ServerConfig:
         wildcard = {"0.0.0.0", "::", "[::]"}
         if len(binds) > 1 and any(b in wildcard for b in binds):
             errs.append("0.0.0.0 / :: 表示所有网卡，不能与其他地址同时选择")
+        ok, msg = webtweak.check_title(self.web_title)
+        if not ok:
+            errs.append(msg)
+        return errs
+
+    def validate(self) -> list[str]:
+        """完整校验：纯规则 + 文件系统/皮肤目录检查（只在工作线程调用）。"""
+        errs = self.validate_pure()
+        share = self.share_path.strip()
+        if share and not os.path.exists(self.share_path):
+            errs.insert(0, f"目录不存在：{self.share_path}")
+        for name, val in (("证书", self.tls_cert), ("私钥", self.tls_key)):
+            if val.strip() and not os.path.exists(val):
+                errs.append(f"{name}文件不存在：{val}")
         if self.custom_ui and self.assets_dir.strip():
             from .dufsbin import validate_assets_dir
 
             ok, msg = validate_assets_dir(self.assets_dir)
             if not ok:
                 errs.append(f"网页皮肤目录无效：{msg}")
-        ok, msg = webtweak.check_title(self.web_title)
-        if not ok:
-            errs.append(msg)
         return errs
 
     # ---------- 序列化 ----------
