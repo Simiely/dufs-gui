@@ -1,6 +1,6 @@
 # AGENTS.md · dufs-gui 项目规则
 
-> 📌 **文档基线**：2026-12-23 —— 高级设置精简（移除文件与渲染/运行日志）与下载完成日志（v1.8.9）
+> 📌 **文档基线**：2026-12-23 —— 高级设置精简、下载完成日志与第 7 轮死代码清理（v1.8.10）
 > 更新文档/代码后请更新此行（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 >
 > 本文件由 `tools/repo-kit/generate.py` 从 [`schema/agents.template.md`](schema/agents.template.md)
@@ -31,14 +31,14 @@
    → [详情](docs/问题记录/问题：子进程继承DLL搜索路径导致dufs无法启动.md)
 5. **主界面固定用经典 tk + 自绘平面控件，不要引入 ttk / 系统 messagebox**。主题与控件在
    `ui/theme.py`（`DARK/SPACE/fonts()`）与 `ui/widgets.py`（`FlatButton/FlatCheckbutton/FlatScrollbar`）；
-   `OptionMenu` 菜单需显式 `selectcolor=DARK["fg"]`，自绘 PhotoImage 必须长期持有引用。→ 历史坑：
+   自绘 PhotoImage 必须长期持有引用。→ 历史坑：
    [ttk 深色问题](docs/问题记录/问题：ttk下拉列表与复选框在深色下不可见.md)（该实现已废弃）。
 6. **模态弹窗只能有一个关闭清理入口，动态行控件创建即登记**。底部按钮与标题栏协议都走 `on_close`，
    否则 `adv_win` 残留、`config_widgets` 每次开关 +7；网卡列表 `set_items()` 必须把行字典 append 到
    `_rows`，否则刷新不销毁旧行。→ [详情](docs/问题记录/问题：弹窗关闭按钮绕过统一清理导致引用泄漏.md)
 7. **网页皮肤必须用官方 assets，不要自造前端**。手写 html/js 等于猜 dufs 内部契约，结果是全功能失效且不报错。
    升级 dufs 后跑 `python tools/fetch_skin.py <版本>`。
-8. **长文本宽度按真实字体测量，不要按字符数估算**。`ui/theme.py` 的 `font_object/text_width/ellipsize_with`
+8. **长文本宽度按真实字体测量，不要按字符数估算**。`ui/theme.py` 的 `font_object/ellipsize_with`
    用于网卡弹窗标题与行省略；超长名称省略后悬停 `_RowTip` 显示完整值。
 9. **网卡多选不要改回下拉单选**。UI 定稿是「查看网卡」模态弹窗（`ui/bindlist.py` 紧凑模式），
    ≤20 行一次显示、超出滚动；滚轮必须绑到行/复选框/标签（Canvas create_window 的行事件不冒泡到 Canvas），

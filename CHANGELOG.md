@@ -3,6 +3,19 @@
 本项目版本格式：`主版本.次版本.修订`，按版本倒序分节。
 版本号唯一定义在 [`core/__init__.py`](core/__init__.py) 的 `APP_VERSION`，界面标题与打包产物名均从它派生，不要在多处改。
 
+## [1.8.10] - 2026-12-23
+
+场景走查第 7 轮（死代码与过时说明清理）：
+
+- **界面遗留死代码**：删除已无调用的 `ui/theme.py::option_menu`、`text_width`、`ellipsize`
+  与 `ui/dialogs.py::ask_string`；`apply_dark` 移除已无菜单使用的 `*Menu.*` option_add。
+  同步删除 `core/netif.py` 旧下拉界面遗留的 `NetIf.icon`、`_KIND_ICONS` 与 `ip_summary`。
+- **测试/文档**：清理 `test_removed_render_and_log_widgets_absent` 中的空断言；
+  更新 `docs/使用指南.md` 过时的 `OptionMenu` 说明、`schema/agents.template.md` 规则 5/8，
+  修正 `DEVELOPMENT.md` 中早已不存在的 `ui/common.py`/`ui/form.py`/`core/theme.py`、ttk 与二维码描述。
+- **验证**：296 项测试（skipped=1）通过，pyflakes 0，`check_repo`/`generate --check` PASS，
+  `DufsGui-v1.8.10.exe --selftest` 通过。
+
 ## [1.8.9] - 2026-12-23
 
 按用户要求精简高级设置并新增下载完成日志：
