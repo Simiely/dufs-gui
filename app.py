@@ -138,7 +138,10 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         self._aux_truncated = False
         self.config_widgets: list[tk.Widget] = []
         self.adv_win = None
+        self.btn_adv_close = None
         self._adv_canvas = None
+        self._adv_outer = None
+        self._adv_content = None
         self._adv_widgets: list[tk.Widget] = []
 
         self._build_vars()
@@ -389,7 +392,11 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
                 self, "删除方案", f"删除方案「{name}」？\n此操作不可撤销",
                 ok_text="删除", destructive=True, default_ok=False):
             self.app_cfg.profiles.pop(name, None)
-            self._reload_profiles()
+            if self.app_cfg.current == name:
+                self.app_cfg.current = ""
+            keep = (self.app_cfg.current
+                    if self.app_cfg.current in self.app_cfg.profiles else "")
+            self._reload_profiles(keep)
             self._save()
 
     # ---------------- 预览与状态渲染 ----------------
@@ -1007,41 +1014,78 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         self._hide_aux_tooltip()
         super().destroy()
 
+    def _handle_event(self, e) -> None:
+        if isinstance(e, StateChanged):
+            if e.reason == "starting":
+                self._pending_start = False
+            elif e.reason == "stopping":
+                self._pending_stop = False
+        elif isinstance(e, StartFinished):
+            self._pending_start = False
+        elif isinstance(e, Stopped):
+            self._pending_stop = False
+        elif isinstance(e, ErrorOccurred):
+            self._error(e.title, e.message)
+
+    def _report_ui_error(self, title: str, exc: BaseException) -> None:
+        """界面事件处理异常只记日志与 crashlog，不打断后续轮询。"""
+        import traceback
+
+        path = ""
+        try:
+            from core import crashlog
+
+            text = "".join(traceback.format_exception(
+                type(exc), exc, exc.__traceback__))
+            path = crashlog.write_report(title, text)
+        except Exception:  # noqa: BLE001
+            pass
+        detail = f"{title}：{type(exc).__name__}: {exc}"
+        if path:
+            detail += f"（详情见 {path}）"
+        try:
+            self._log(detail)
+        except Exception:  # noqa: BLE001
+            pass
+
     def _drain_queues(self) -> None:
         self._cancel_drain()
         if self._closing:
             return
-        events = self.service.drain(400)
-        lines = [e.text for e in events if isinstance(e, Log)]
-        if lines:
-            self._append_logs(lines)
-        changed = False
-        for e in events:
-            if isinstance(e, Log):
-                continue
-            changed = True
-            if isinstance(e, StateChanged):
-                if e.reason == "starting":
-                    self._pending_start = False
-                elif e.reason == "stopping":
-                    self._pending_stop = False
-            elif isinstance(e, StartFinished):
-                self._pending_start = False
-            elif isinstance(e, Stopped):
-                self._pending_stop = False
-            elif isinstance(e, ErrorOccurred):
-                self._error(e.title, e.message)
-        if changed:
-            if (any(isinstance(e, StartFinished) for e in events)
-                    and not self._pending_stop
-                    and self.service.snapshot().running):
-                self._save()
-            if (any(isinstance(e, StartFinished) for e in events)
-                    and not self.service.snapshot().running):
-                self._update_detail_area(force_expand=True)
-            self._render()
-        if not self._closing:
-            self._schedule_drain()
+        try:
+            events = self.service.drain(400)
+            lines = [e.text for e in events if isinstance(e, Log)]
+            if lines:
+                try:
+                    self._append_logs(lines)
+                except Exception as exc:  # noqa: BLE001
+                    self._report_ui_error("界面日志更新失败", exc)
+            changed = False
+            for e in events:
+                if isinstance(e, Log):
+                    continue
+                changed = True
+                try:
+                    self._handle_event(e)
+                except Exception as exc:  # noqa: BLE001
+                    self._report_ui_error("界面事件处理失败", exc)
+            if changed:
+                try:
+                    start_done = any(isinstance(e, StartFinished)
+                                     for e in events)
+                    snap = self.service.snapshot()
+                    if start_done and not self._pending_stop and snap.running:
+                        self._save()
+                    if start_done and not snap.running:
+                        self._update_detail_area(force_expand=True)
+                    self._render()
+                except Exception as exc:  # noqa: BLE001
+                    self._report_ui_error("界面刷新失败", exc)
+        except Exception as exc:  # noqa: BLE001
+            self._report_ui_error("界面事件泵异常", exc)
+        finally:
+            if not self._closing:
+                self._schedule_drain()
 
     def report_callback_exception(self, exc, val, tb) -> None:
         import traceback

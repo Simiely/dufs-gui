@@ -47,6 +47,12 @@ class AdvancedDialogMixin:
 
         outer = tk.Frame(canvas, bg=c["bg"])
         outer.columnconfigure(0, weight=1)
+        content = tk.Frame(outer, bg=c["bg"])
+        content.grid(row=0, column=0, sticky="nsew",
+                     padx=SPACE["lg"], pady=SPACE["lg"])
+        content.columnconfigure(0, weight=1)
+        self._adv_outer = outer
+        self._adv_content = content
         win_id = canvas.create_window((0, 0), window=outer, anchor="nw")
 
         def _sync_scroll(_e=None) -> None:
@@ -62,6 +68,7 @@ class AdvancedDialogMixin:
                 pass
 
         outer.bind("<Configure>", _sync_scroll)
+        content.bind("<Configure>", _sync_scroll)
         canvas.bind("<Configure>", _fit_width)
 
         def _wheel(e) -> None:
@@ -74,8 +81,26 @@ class AdvancedDialogMixin:
         adv_widgets: list[tk.Widget] = []
         self._adv_widgets = adv_widgets
 
+        def on_close() -> None:
+            for w in list(adv_widgets):
+                try:
+                    self.config_widgets.remove(w)
+                except ValueError:
+                    pass
+            self._adv_widgets = []
+            self.adv_win = None
+            self._adv_canvas = None
+            self._adv_outer = None
+            self._adv_content = None
+            self.btn_adv_close = None
+            try:
+                win.grab_release()
+            except Exception:  # noqa: BLE001
+                pass
+            win.destroy()
+
         def card(title: str) -> tk.Frame:
-            panel = tk.Frame(outer, bg=c["panel"], bd=0,
+            panel = tk.Frame(content, bg=c["panel"], bd=0,
                              highlightthickness=1,
                              highlightbackground=c["border"])
             panel.grid(row=len(cards), column=0, sticky="ew",
@@ -243,28 +268,28 @@ class AdvancedDialogMixin:
         # 底部固定条：关闭按钮始终可见
         tk.Frame(win, bg=c["border"], height=1).grid(row=1, column=0,
                                                     sticky="ew")
-        foot = tk.Frame(win, bg=c["bg"], padx=SPACE["lg"], pady=SPACE["md"])
-        foot.grid(row=2, column=0, sticky="ew")
+        foot = tk.Frame(win, bg=c["bg"])
+        foot.grid(row=2, column=0, sticky="ew", padx=SPACE["lg"],
+                  pady=(SPACE["sm"], SPACE["md"]))
         foot.columnconfigure(0, weight=1)
         self.lbl_adv_hint = label(foot, "", bg="bg", fg="muted",
                                   font_spec=ui_font(9))
         self.lbl_adv_hint.grid(row=0, column=0, sticky="w")
-        FlatButton(foot, "关闭", command=win.destroy, width=5,
-                   kind="outline", bg="bg", font_spec=ui_font(9),
-                   padx=6, pady=4).grid(row=0, column=1)
+        btn_close = FlatButton(foot, "关闭", command=on_close, width=6,
+                               kind="outline", bg="bg", font_spec=ui_font(9),
+                               padx=6, pady=4)
+        btn_close.grid(row=0, column=1)
+        self.btn_adv_close = btn_close
         self._refresh_adv_hint()
 
-        def on_close():
-            for w in list(adv_widgets):
-                try:
-                    self.config_widgets.remove(w)
-                except ValueError:
-                    pass
-            self.adv_win = None
-            self._adv_canvas = None
-            win.destroy()
-
         win.protocol("WM_DELETE_WINDOW", on_close)
+        snap = self.service.snapshot()
+        if snap.busy or snap.fatal or self._pending_start or self._pending_stop:
+            for cb in adv_widgets:
+                try:
+                    cb.configure(state="disabled")
+                except Exception:  # noqa: BLE001
+                    pass
 
         def _bind_wheel(w) -> None:
             try:
