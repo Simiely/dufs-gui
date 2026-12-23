@@ -69,10 +69,6 @@ class DownloadTrackerTest(unittest.TestCase):
     def test_non_downloads_and_failures_keep_original_lines(self):
         tracker = self.tracker(path_prefix="files")
         cases = [
-            _line("GET /files/"),
-            _line("GET /files/docs"),
-            _line("GET /files/a.txt?hash"),
-            _line("GET /files/a.txt?search=x"),
             _line("GET /files/missing.txt", status=404),
             _line("GET /files/a.txt", status=304),
             _line("HEAD /files/a.txt"),
@@ -83,7 +79,7 @@ class DownloadTrackerTest(unittest.TestCase):
             _line("PUT /files/new.txt", status=500),
             _line("PATCH /files/a.txt", status=400),
             _line("DELETE /files/a.txt", status=200),
-            _line("GET /other/a.txt"),
+            _line("GET /other/a.txt", status=404),
             _line("GET /files/a.txt", level="WARN", status=500),
         ]
         out = tracker.process_lines(cases)
@@ -92,6 +88,19 @@ class DownloadTrackerTest(unittest.TestCase):
         tracker.set_config(None)
         self.assertEqual(tracker.process_lines([_line("GET /files/a.txt")]),
                          [_line("GET /files/a.txt")])
+
+    def test_successful_page_and_asset_gets_are_hidden(self):
+        tracker = self.tracker(path_prefix="files")
+        lines = [
+            _line("GET /files/", prefix="[仅本机] "),
+            _line("GET /files/docs", prefix="[仅本机] "),
+            _line("GET /files/a.txt?hash"),
+            _line("GET /files/a.txt?search=x"),
+            _line("GET /other/a.txt"),
+            _line("GET /files/a.txt", status=404),
+            "普通诊断日志",
+        ]
+        self.assertEqual(tracker.process_lines(lines), [lines[5], "普通诊断日志"])
 
     def test_upload_put_and_patch_completion_log(self):
         tracker = self.tracker(path_prefix="files")
@@ -129,8 +138,9 @@ class DownloadTrackerTest(unittest.TestCase):
                          ["下载完成：a.txt（来自 192.168.1.5） · 当前无下载"])
         self.assertEqual(tracker.process_lines([_line("GET /a.txt")]),
                          ["下载完成：a.txt（来自 192.168.1.5） · 当前无下载"])
-        self.assertEqual(tracker.process_lines([_line("GET /other.txt")]),
-                         [_line("GET /other.txt")])
+        self.assertEqual(tracker.process_lines([_line("GET /other.txt")]), [])
+        self.assertEqual(tracker.process_lines([_line("GET /other.txt", status=404)]),
+                         [_line("GET /other.txt", status=404)])
         self.assertEqual(tracker.process_lines([
             _line("PUT /a.txt", status=201)]), [_line("PUT /a.txt", status=201)])
 

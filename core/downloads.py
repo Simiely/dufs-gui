@@ -28,6 +28,16 @@ _ACCESS_RE = re.compile(
 _IGNORED_QUERY = {"hash", "search", "simple"}
 
 
+def _is_noise_access(line: str) -> bool:
+    """未转成下载/上传提示的成功 GET 原始访问行（目录页/页面资源等）不显示。"""
+    match = _ACCESS_RE.search(line)
+    if not match:
+        return False
+    if match.group("method").upper() != "GET":
+        return False
+    return int(match.group("status")) in (200, 206)
+
+
 @dataclass(frozen=True)
 class TransferEvent:
     kind: str
@@ -56,12 +66,14 @@ class DownloadTracker:
         for _, event in parsed:
             if event is not None:
                 totals[event.kind] += 1
-        if not any(totals.values()):
-            return list(lines)
         seen = {"download": 0, "upload": 0}
         out: list[str] = []
         for line, event in parsed:
             if event is None:
+                # 成功的目录页/静态资源/探测 GET 已不产生有效信息，直接隐藏；
+                # 失败请求（4xx/5xx 等）仍保留原始访问日志便于排查。
+                if _is_noise_access(line):
+                    continue
                 out.append(line)
                 continue
             seen[event.kind] += 1
