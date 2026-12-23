@@ -261,6 +261,30 @@ def tcl_tk_report() -> str:
     ])
 
 
+def selftest_problems() -> list[str]:
+    """冻结产物自检必须满足的硬条件；返回问题列表（空 = 通过）。
+
+    2026-12-23 GitHub Actions 用 Python 3.14.11（Tk 9.0）构建的 onedir 包缺
+    `_tcl_data` / `_tk_data`：`--selftest` 若只打印「缺失」仍退出 0，就会把
+    双击后无法启动的残包发出去。这里只对打包运行态做硬校验，源码运行不拦。
+    """
+    if not getattr(sys, "frozen", False):
+        return []
+    problems: list[str] = []
+    try:
+        __import__("tkinter")
+    except Exception as exc:  # noqa: BLE001
+        problems.append("tkinter 导入失败：%s: %s" % (
+            type(exc).__name__, exc))
+    report = tcl_tk_report()
+    for line in report.splitlines():
+        stripped = line.strip()
+        label = stripped.split(":", 1)[0].strip()
+        if label in ("tcl", "tk") and "存在" not in stripped:
+            problems.append(stripped)
+    return problems
+
+
 def env_report() -> str:
     """环境快照，用于排错：frozen 状态、_MEIPASS、可执行文件位置、Tcl/Tk 情况。"""
     lines = [

@@ -627,6 +627,33 @@ class TclTkReportTest(unittest.TestCase):
         self.assertIn("源码运行", report)
         self.assertNotIn("打包运行", report)
 
+    def test_selftest_problems_fail_when_tcl_tk_missing(self):
+        """冻结包缺 _tcl_data/_tk_data 时必须返回问题，不能放行残包。"""
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "_tcl_data").mkdir()
+            (Path(td) / "_tk_data").mkdir()
+            with mock.patch.object(sys, "_MEIPASS", td, create=True), \
+                    mock.patch.object(sys, "frozen", True, create=True), \
+                    mock.patch.dict(os.environ, {"TCL_LIBRARY": "", "TK_LIBRARY": ""}):
+                problems = crashlog.selftest_problems()
+        self.assertTrue(any(p.startswith("tcl") for p in problems), problems)
+        self.assertTrue(any(p.startswith("tk") for p in problems), problems)
+
+    def test_selftest_problems_pass_when_data_present_and_source(self):
+        with tempfile.TemporaryDirectory() as td:
+            tcl = Path(td) / "_tcl_data"
+            tk = Path(td) / "_tk_data"
+            tcl.mkdir()
+            tk.mkdir()
+            (tcl / "init.tcl").write_text("# fake", encoding="utf-8")
+            (tk / "tk.tcl").write_text("# fake", encoding="utf-8")
+            with mock.patch.object(sys, "_MEIPASS", td, create=True), \
+                    mock.patch.object(sys, "frozen", True, create=True), \
+                    mock.patch.dict(os.environ, {"TCL_LIBRARY": "", "TK_LIBRARY": ""}):
+                self.assertEqual(crashlog.selftest_problems(), [])
+        with mock.patch.object(sys, "frozen", False, create=True):
+            self.assertEqual(crashlog.selftest_problems(), [])
+
 
 class CrashLogRotationTest(unittest.TestCase):
     """W-06：crash.log 不能无限增长——超限轮转成 crash.log.1，只留一份。"""

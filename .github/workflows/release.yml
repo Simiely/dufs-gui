@@ -34,7 +34,9 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
+          # 固定 3.12（官方安装包 Tk 8.6）；3.14 最新版 Tk 9.0 经 PyInstaller 6.22.3
+          # 打包会缺 _tcl_data/_tk_data，--selftest 已改为硬失败拦截残包。
+          python-version: "3.12"
 
       - name: Install pinned build dependencies
         run: python -m pip install --disable-pip-version-check -r requirements.txt
@@ -61,6 +63,9 @@ jobs:
           Write-Host $text
           if ($code -ne 0) { throw "selftest 退出码 $code" }
           if ($text -notmatch "SELFTEST-OK") { throw "selftest 输出缺少 SELFTEST-OK" }
+          if ($text -notmatch "tcl\s*:\s*存在" -or $text -notmatch "tk\s*:\s*存在") {
+            throw "Tcl/Tk 运行数据缺失，拒绝发布残包"
+          }
           "EXE=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Build metadata and zip

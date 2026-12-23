@@ -926,7 +926,7 @@ class LogAndCloseTest(AppTestBase):
             info.assert_called_once()
         self.assertFalse(gui._update_busy)
 
-        info = {"version": "1.8.15", "notes": "改进", "size": 1024,
+        info = {"version": "9.9.9", "notes": "改进", "size": 1024,
                 "url": "https://e/x.zip", "sha256": "a" * 64}
         with mock.patch.object(self.appmod.updater, "running_from_install",
                                return_value=True), \
@@ -945,7 +945,7 @@ class LogAndCloseTest(AppTestBase):
         self.assertFalse(gui._update_busy)
         self.assertEqual(gui.btn_update.cget("text"), "检查更新")
         text = self.log_text(gui)
-        self.assertIn("发现新版本 v1.8.15", text)
+        self.assertIn("发现新版本 v9.9.9", text)
         self.assertIn("已取消更新", text)
 
     def test_update_error_and_ready_result_handling(self):
@@ -960,9 +960,9 @@ class LogAndCloseTest(AppTestBase):
 
         gui._set_update_busy(True)
         with mock.patch.object(gui, "after", return_value="after-id") as after:
-            gui._handle_update_result("update_ready", {"version": "1.8.15"}, None)
+            gui._handle_update_result("update_ready", {"version": "9.9.9"}, None)
             after.assert_called_once()
-        self.assertIn("正在更新到 v1.8.15", self.log_text(gui))
+        self.assertIn("正在更新到 v9.9.9", self.log_text(gui))
 
 
 if __name__ == "__main__":

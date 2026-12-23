@@ -38,7 +38,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
+          # 与 release.yml 一致固定 3.12（Tk 8.6），避免 3.14 最新版 Tk 9.0 的打包差异。
+          python-version: "3.12"
       - name: Install pinned build dependencies
         run: python -m pip install --disable-pip-version-check -r requirements.txt
       - name: Fetch pinned dufs binary
@@ -69,6 +70,9 @@ jobs:
           foreach ($needle in @("tcl/tk 模式  : 打包运行", "验证结果",
                                 "SELFTEST-OK")) {
             if ($text -notmatch [regex]::Escape($needle)) { throw "selftest 输出缺少：$needle" }
+          }
+          if ($text -notmatch "tcl\s*:\s*存在" -or $text -notmatch "tk\s*:\s*存在") {
+            throw "Tcl/Tk 运行数据缺失，拒绝放行"
           }
           Write-Host "selftest OK"
       - name: Build metadata and checksums

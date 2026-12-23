@@ -40,6 +40,12 @@ if "--selftest" in sys.argv:
     # 必须先钉住编码：重定向时 stdout 可能是 cp1252，中文一 print 就抛异常
     crashlog.ensure_utf8_stdio()
     print(crashlog.env_report())
+    problems = crashlog.selftest_problems()
+    if problems:
+        print("SELFTEST-FAIL")
+        for item in problems:
+            print("  - " + item)
+        sys.exit(1)
     # 纯 ASCII 的结束标记：上面的报告含中文，调用方的控制台编码一旦不对就会
     # 解成乱码——用这一行加上退出码，给机器一个不受代码页影响的判定依据。
     print("SELFTEST-OK")
