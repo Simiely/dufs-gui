@@ -2,7 +2,7 @@
 
 信息层级（固定深色、平面 1px 边框）：
   顶部：标题 + 右侧「开启共享 / 停止」
-  左列：共享目录 → 共享地址（占满剩余高度）→ 配置方案 → 高级入口
+  左列：共享目录 → 共享地址（占满剩余高度）→ 高级入口
   右列：服务状态（失败详情可折叠）→ 运行日志（占满剩余高度）
 
 这里只搭控件，不处理启停、配置或进程；动作全部回调 Mixin 宿主方法。
@@ -16,8 +16,7 @@ from core import timing
 
 from .addrlist import AddressList
 from .bindlist import BindCheckList
-from .theme import (DARK, SPACE, card_frame, entry, fonts, label, option_menu,
-                    ui_font)
+from .theme import (DARK, SPACE, card_frame, entry, fonts, label, ui_font)
 from .widgets import FlatButton, FlatScrollbar
 
 
@@ -63,8 +62,7 @@ class MainLayoutMixin:
 
         self._build_path_card(self.left_col, 0)
         self._build_net_card(self.left_col, 1)
-        self._build_profile_card(self.left_col, 2)
-        self._build_advanced_card(self.left_col, 3)
+        self._build_advanced_card(self.left_col, 2)
         timing.mark("ui_left")
 
         self._build_status_card(self.right_col, 0)
@@ -174,25 +172,6 @@ class MainLayoutMixin:
 
         self.config_widgets += [self.bindlist, self.ent_port, self.btn_port,
                                 self.btn_binds]
-
-    def _build_profile_card(self, parent: tk.Frame, row: int) -> None:
-        box = self._card(parent, row, "配置方案")
-        label(box, "方案", bg="panel", fg="muted").grid(
-            row=1, column=0, sticky="w")
-        self.cmb_profile = option_menu(box, self.v_profile, [],
-                                       command=lambda _v=None: self._switch_profile(),
-                                       width=16, bg="panel")
-        self.cmb_profile.grid(row=1, column=1, sticky="ew",
-                              padx=(SPACE["sm"], SPACE["sm"]))
-        btns = tk.Frame(box, bg=DARK["panel"])
-        btns.grid(row=1, column=2, sticky="e")
-        FlatButton(btns, "保存", command=self._save_profile, width=4,
-                   kind="outline", bg="panel", font_spec=ui_font(9),
-                   padx=6, pady=4).pack(side="left", padx=(0, SPACE["xs"]))
-        FlatButton(btns, "删除", command=self._delete_profile, width=4,
-                   kind="outline", bg="panel", font_spec=ui_font(9),
-                   padx=6, pady=4).pack(side="left")
-        self.config_widgets += [self.cmb_profile]
 
     def _build_advanced_card(self, parent: tk.Frame, row: int) -> None:
         box = self._card(parent, row, "", pady_bottom=0)

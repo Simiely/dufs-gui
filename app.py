@@ -191,11 +191,10 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         self.v_auth_user = tk.StringVar(value="")
         self.v_auth_pass = tk.StringVar(value="")
         self.v_dufs = tk.StringVar(value="")
-        self.v_profile = tk.StringVar(value="")
         self.v_status = tk.StringVar(value="未启动")
         for v in (self.v_path, self.v_port, self.v_prefix, self.v_hidden,
                   self.v_render, self.v_logpath, self.v_cert, self.v_key,
-                  self.v_profile, self.v_custom_ui, self.v_assets_dir,
+                  self.v_custom_ui, self.v_assets_dir,
                   self.v_auth_user, self.v_auth_pass):
             v.trace_add("write", lambda *_: self._refresh_preview())
 
@@ -338,66 +337,7 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
             self._apply_saved_binds(cfg.effective_binds())
         else:
             self.bindlist.select_defaults()
-        self._reload_profiles(self.app_cfg.current)
         self._render()
-
-    # ---------------- 方案 ----------------
-    def _reload_profiles(self, select: str = "") -> None:
-        names = list(self.app_cfg.profiles)
-        menu = self.cmb_profile["menu"]
-        menu.delete(0, "end")
-        if names:
-            for name in names:
-                menu.add_radiobutton(label=name, variable=self.v_profile,
-                                     value=name,
-                                     command=lambda n=name: self._select_profile(n))
-        else:
-            menu.add_command(label="（暂无方案）", state="disabled")
-        self.v_profile.set(select if select in names else "")
-
-    def _select_profile(self, name: str) -> None:
-        self.v_profile.set(name)
-        self._switch_profile()
-
-    def _save_profile(self) -> None:
-        name = dialogs.ask_string(
-            self, "保存方案", "给这套配置起个名字：",
-            initial=self.v_profile.get() or "", max_len=40)
-        if not name:
-            return
-        self.app_cfg.profiles[name] = self.current_config().to_dict()
-        self.app_cfg.current = name
-        self._reload_profiles(name)
-        self._save()
-        self._log(f"已保存方案：{name}")
-
-    def _switch_profile(self) -> None:
-        name = self.v_profile.get()
-        data = self.app_cfg.profiles.get(name)
-        if not data:
-            return
-        cfg = ServerConfig.from_dict(data)
-        self.load_to_form(cfg)
-        if data.get("bind") or data.get("binds"):
-            self._apply_saved_binds(cfg.effective_binds())
-        else:
-            self.bindlist.select_defaults()
-            self._refresh_preview()
-        self.app_cfg.current = name
-        self._log(f"已切换到方案：{name}")
-
-    def _delete_profile(self) -> None:
-        name = self.v_profile.get()
-        if name and dialogs.ask_yes_no(
-                self, "删除方案", f"删除方案「{name}」？\n此操作不可撤销",
-                ok_text="删除", destructive=True, default_ok=False):
-            self.app_cfg.profiles.pop(name, None)
-            if self.app_cfg.current == name:
-                self.app_cfg.current = ""
-            keep = (self.app_cfg.current
-                    if self.app_cfg.current in self.app_cfg.profiles else "")
-            self._reload_profiles(keep)
-            self._save()
 
     # ---------------- 预览与状态渲染 ----------------
     def _active_states(self) -> list:

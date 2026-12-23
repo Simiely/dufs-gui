@@ -372,10 +372,8 @@ class ServerConfig:
 
 @dataclass
 class AppConfig:
-    """应用级配置：多套站点方案 + 界面偏好。"""
+    """应用级配置：当前共享配置 + 界面偏好。"""
 
-    profiles: dict[str, dict[str, Any]] = field(default_factory=dict)
-    current: str = ""
     current_config: dict[str, Any] = field(default_factory=dict)
     config_version: int = CONFIG_VERSION
     #: 载入时的告警（迁移/坏配置恢复）。不落盘，只在界面日志里提示一次。
@@ -401,25 +399,18 @@ class AppConfig:
         if version < CONFIG_VERSION:
             notes.append(f"配置已从 v{version} 升级到 v{CONFIG_VERSION}")
 
-        profiles: dict[str, dict[str, Any]] = {}
+        # v1.8.8 移除「配置方案」：历史 profiles/current 字段载入时丢弃，
+        # 若 current_config 缺失，则把旧版当前选中的方案迁成当前配置。
+        legacy_profiles: dict[str, dict[str, Any]] = {}
         raw_profiles = data.get("profiles")
         if isinstance(raw_profiles, dict):
             for key, value in raw_profiles.items():
-                if not isinstance(key, str) or not isinstance(value, dict):
-                    notes.append("profiles 中有条目类型无效，已忽略")
-                    continue
-                # 逐方案做字段级校验，避免脏类型影响下一次切换
-                profiles[key] = ServerConfig.from_dict(value).to_dict()
-        elif raw_profiles is not None:
-            notes.append("profiles 类型无效，已清空")
-
+                if isinstance(key, str) and isinstance(value, dict):
+                    legacy_profiles[key] = value
         raw_current = data.get("current")
-        current = raw_current if isinstance(raw_current, str) else ""
-        if raw_current is not None and not isinstance(raw_current, str):
-            notes.append("current 类型无效，已忽略")
-        if current and current not in profiles:
-            notes.append(f"当前方案「{current}」不存在，已清空选择")
-            current = ""
+        legacy_current = raw_current if isinstance(raw_current, str) else ""
+        if raw_profiles is not None or raw_current is not None:
+            notes.append("已移除「配置方案」功能，历史方案不再载入")
 
         raw_recent = data.get("recent_paths")
         if raw_recent is not None:
@@ -427,16 +418,18 @@ class AppConfig:
             notes.append("已移除「最近目录」功能，历史记录不再载入")
 
         raw_cc = data.get("current_config")
+        has_current_config = isinstance(raw_cc, dict) and bool(raw_cc)
         if isinstance(raw_cc, dict):
             current_config = ServerConfig.from_dict(raw_cc).to_dict()
         else:
             current_config = {}
             if raw_cc is not None:
                 notes.append("current_config 类型无效，已清空")
+        if not has_current_config and legacy_current in legacy_profiles:
+            current_config = ServerConfig.from_dict(
+                legacy_profiles[legacy_current]).to_dict()
 
         cfg = cls(
-            profiles=profiles,
-            current=current,
             current_config=current_config,
             config_version=CONFIG_VERSION,
         )
