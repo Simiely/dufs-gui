@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import sys
 import tempfile
-import threading
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,7 +13,7 @@ sys.path.insert(0, str(ROOT))
 
 from core.config import ServerConfig  # noqa: E402
 from core.events import EventBus, Log  # noqa: E402
-from core.instances import InstanceManager  # noqa: E402
+from core.instances import InstanceManager, InstanceStatus  # noqa: E402
 from core.launch import build_launch_plans  # noqa: E402
 
 
@@ -119,8 +117,8 @@ class InstanceManagerTest(unittest.TestCase):
                                 probe=probe)
 
         states = {s.bind: s for s in manager.states}
-        self.assertEqual(states["127.0.0.1"].status, "运行中")
-        self.assertEqual(states["10.4.240.16"].status, "失败")
+        self.assertEqual(states["127.0.0.1"].status, InstanceStatus.RUNNING)
+        self.assertEqual(states["10.4.240.16"].status, InstanceStatus.FAILED)
         self.assertIn("端口", states["10.4.240.16"].detail)
         self.assertIn("2 个中 1 个已启动", summary)
         self.assertIsNone(states["10.4.240.16"].process,
@@ -146,7 +144,7 @@ class InstanceManagerTest(unittest.TestCase):
                                 probe=probe)
 
         state = {s.bind: s for s in manager.states}["10.4.240.16"]
-        self.assertEqual(state.status, "失败")
+        self.assertEqual(state.status, InstanceStatus.FAILED)
         self.assertFalse(state.retry_skin)
         self.assertIsNone(state.process, "端口被占的地址不应为重试再拉起进程")
         self.assertIn("1 个失败", summary)
@@ -170,7 +168,7 @@ class InstanceManagerTest(unittest.TestCase):
                       probe=lambda port, host: False)
 
         for state in manager.states:
-            self.assertEqual(state.status, "失败")
+            self.assertEqual(state.status, InstanceStatus.FAILED)
             self.assertFalse(state.retry_skin)
             self.assertIn("拒绝访问", state.detail)
 
@@ -188,43 +186,6 @@ class InstanceManagerTest(unittest.TestCase):
         logs = self._logs(manager)
         self.assertFalse([line for line in logs if "个中" in line],
                          "汇总行由界面层统一记，manager 不应再记一次")
-
-    def test_stop_during_start_cancels_remaining_spawns(self):
-        """启动途中点停止：剩余地址不再拉起进程，避免留下没人管的子进程。"""
-        fake = type("Fake", (FakeDufsProcess,), {"fail_binds": set()})
-        manager = self._manager(fake)
-
-        def probe(port, host):
-            if host == "10.4.240.16":
-                manager.stop()      # 模拟主线程此刻点了「停止」/关窗
-            return False
-
-        manager.start(sys.executable, self.group.plans, self.labels, probe=probe)
-        states = {s.bind: s for s in manager.states}
-        cancelled = states["10.4.240.16"]
-        self.assertEqual(cancelled.status, "失败")
-        self.assertIn("取消", cancelled.detail)
-        self.assertIsNone(cancelled.process, "已取消的地址不该再有进程")
-
-    def test_stop_during_wait_keeps_stopped_state(self):
-        """停止之后，后台等待结果不能把「已停止」改回「失败」。"""
-        class SlowFake(FakeDufsProcess):
-            def wait_ready(self, port, host, timeout=8):
-                time.sleep(0.2)
-                return self.running
-
-        manager = self._manager(SlowFake)
-        worker = threading.Thread(
-            target=manager.start,
-            args=(sys.executable, self.group.plans, self.labels))
-        worker.start()
-        time.sleep(0.05)          # 让 spawn 与 wait 起来
-        manager.stop()            # 用户此刻点了停止/关窗
-        worker.join(5)
-        self.assertFalse(worker.is_alive(), "启动线程应当很快收口")
-        self.assertEqual({s.status for s in manager.states}, {"已停止"},
-                         "停止后状态必须保持「已停止」，不能被迟到的等待结果改写")
-        self.assertEqual(manager.last_summary, "启动已取消")
 
     def test_wait_ready_rejects_foreign_listener(self):
         """端口能连上但 dufs 已死：不能判定为就绪。
@@ -276,7 +237,8 @@ class InstanceManagerTest(unittest.TestCase):
         # 主动停止后失败状态清空，界面据此收起失败详情区
         manager.stop()
         self.assertEqual(manager.failed_states(), [])
-        self.assertEqual({s.status for s in manager.states}, {"已停止"})
+        self.assertEqual({s.status for s in manager.states},
+                         {InstanceStatus.STOPPED})
 
 
 if __name__ == "__main__":

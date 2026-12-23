@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from enum import Enum
 from typing import Callable
 
 from .events import EventBus, Log
@@ -24,13 +25,69 @@ from .server import DufsProcess, _WinJob
 DEFAULT_WAIT = 8.0
 
 
+class InstanceStatus(str, Enum):
+    """实例状态真源：内部比较用枚举，中文只从展示映射表取。"""
+
+    IDLE = "idle"
+    STARTING = "starting"
+    RUNNING = "running"
+    FAILED = "failed"
+    STOPPED = "stopped"
+    UNRESPONSIVE = "unresponsive"
+    EXITED = "exited"
+
+
+INSTANCE_STATUS_TEXT = {
+    InstanceStatus.IDLE: "未启动",
+    InstanceStatus.STARTING: "启动中",
+    InstanceStatus.RUNNING: "运行中",
+    InstanceStatus.FAILED: "失败",
+    InstanceStatus.STOPPED: "已停止",
+    InstanceStatus.UNRESPONSIVE: "无响应",
+    InstanceStatus.EXITED: "已退出",
+}
+
+_RUNNING_STATUSES = frozenset({InstanceStatus.RUNNING, InstanceStatus.UNRESPONSIVE})
+_LIVE_STATUSES = frozenset({
+    InstanceStatus.STARTING, InstanceStatus.RUNNING, InstanceStatus.FAILED,
+    InstanceStatus.UNRESPONSIVE, InstanceStatus.EXITED,
+})
+
+
+@dataclass(frozen=True)
+class InstanceView:
+    """交给界面渲染的只读快照项。"""
+
+    bind: str
+    label: str
+    url: str
+    port: int
+    status: InstanceStatus
+    status_text: str
+    detail: str
+    degraded: bool
+
+    @property
+    def display(self) -> str:
+        return self.label or self.bind or "（未知地址）"
+
+    @property
+    def running(self) -> bool:
+        return self.status in _RUNNING_STATUSES
+
+    @property
+    def live(self) -> bool:
+        """是否应出现在地址列表（未启动/已停止之外的状态）。"""
+        return self.status in _LIVE_STATUSES
+
+
 @dataclass
 class InstanceState:
     bind: str
     label: str
     url: str
     port: int
-    status: str = "未启动"          # 未启动 / 启动中 / 运行中 / 失败 / 已停止 / 无响应
+    status: InstanceStatus = InstanceStatus.IDLE
     detail: str = ""
     process: DufsProcess | None = None
     plan: LaunchPlan | None = None
@@ -42,12 +99,28 @@ class InstanceState:
 
     @property
     def running(self) -> bool:
-        return self.status in ("运行中", "无响应") and self.process is not None \
+        return self.status in _RUNNING_STATUSES and self.process is not None \
             and self.process.running
 
     @property
     def display(self) -> str:
         return self.label or self.bind or "（未知地址）"
+
+    @property
+    def status_text(self) -> str:
+        return INSTANCE_STATUS_TEXT[self.status]
+
+    def to_view(self) -> InstanceView:
+        return InstanceView(
+            bind=self.bind,
+            label=self.label,
+            url=self.url,
+            port=self.port,
+            status=self.status,
+            status_text=self.status_text,
+            detail=self.detail,
+            degraded=self.degraded,
+        )
 
 
 class InstanceManager:
@@ -57,8 +130,6 @@ class InstanceManager:
         self.bus = bus
         self.states: list[InstanceState] = []
         self.last_summary = ""
-        #: 主线程在启动过程中点了停止/关窗：后台线程据此不再拉起新进程
-        self._stopping = False
         self._job: _WinJob | None = (_WinJob() if os.name == "nt" else None)
 
     # ---------- 状态 ----------
@@ -86,7 +157,7 @@ class InstanceManager:
         return f"启动失败{suffix}" if failed else "未启动"
 
     def failed_states(self) -> list[InstanceState]:
-        return [s for s in self.states if s.status == "失败"]
+        return [s for s in self.states if s.status is InstanceStatus.FAILED]
 
     def failures_text(self) -> str:
         lines = []
@@ -99,9 +170,11 @@ class InstanceManager:
               labels: dict[str, str] | None = None,
               wait: float = DEFAULT_WAIT,
               probe: Callable[[int, str], bool] = port_in_use) -> str:
-        """启动全部地址，返回可直接展示的汇总文案（不抛异常）。"""
+        """启动全部地址，返回可直接展示的汇总文案（不抛异常）。
+
+        只在服务工作线程调用；本方法内部同步调用 stop()，不做跨线程并发控制。
+        """
         self.stop()
-        self._stopping = False      # 新一轮开始，清掉上一轮的停止标记
         labels = labels or {}
         plans = list(plans)
         self.states = [
@@ -119,43 +192,29 @@ class InstanceManager:
 
         pending: list[InstanceState] = []
         for st in self.states:
-            if self._stopping:
-                # 启动途中被停止/关窗：不要再拉起新进程，否则会留下没人管的子进程
-                st.status, st.detail = "失败", "启动已取消"
-                st.retry_skin = False
-                continue
             if not st.plan:
-                st.status, st.detail = "失败", "缺少启动计划"
+                st.status, st.detail = InstanceStatus.FAILED, "缺少启动计划"
                 continue
             if probe(st.port, st.plan.host_check):
                 # 只影响该地址：不启动这一项，其他地址继续
-                st.status, st.detail = "失败", f"端口 {st.port} 已被占用"
+                st.status, st.detail = InstanceStatus.FAILED, f"端口 {st.port} 已被占用"
                 st.retry_skin = False      # 换皮肤解决不了端口冲突
                 self.bus.emit(Log(f"[{st.display}] 端口 {st.port} 已被占用，跳过"))
-                continue
-            if self._stopping:
-                # 探测期间主线程可能已经点了停止（probe 也要时间），再确认一次
-                st.status, st.detail = "失败", "启动已取消"
-                st.retry_skin = False
                 continue
             if self._spawn(st, binary):
                 pending.append(st)
 
         self._wait_all(pending, wait)
-        if self._stopping:
-            self.last_summary = "启动已取消"
-            return self.last_summary
 
         # 皮肤导致启动失败时，对失败项单独降级重试一次（不写盘、不影响其他实例）。
         # 端口冲突不在其列：不是皮肤造成的，重试只会撞上同一个占用者。
-        retry = [s for s in self.states if s.status == "失败" and s.plan
+        retry = [s for s in self.states if s.status is InstanceStatus.FAILED and s.plan
                  and s.plan.fallback_args and s.retry_skin]
         for st in retry:
-            if self._stopping:
-                break
             self._retry_without_skin(st, binary, wait)
 
-        results = [(s.bind, s.status == "运行中", s.detail) for s in self.states]
+        results = [(s.bind, s.status is InstanceStatus.RUNNING, s.detail)
+                   for s in self.states]
         self.last_summary = summarize_start_results(results)
         # 汇总文案只由界面层记一次（_on_start_done）：这里再记一遍会让部分失败时
         # 同一句汇总在运行日志里出现两行，用户会以为启动了两次。
@@ -170,19 +229,17 @@ class InstanceManager:
         try:
             st.process.start(binary, list(args or st.plan.args))
         except Exception as e:  # noqa: BLE001
-            st.status, st.detail = "失败", f"启动失败：{e}"
+            st.status, st.detail = InstanceStatus.FAILED, f"启动失败：{e}"
             # 进程根本没起来（exe 缺失/无执行权限/路径非法）：换皮肤救不了，不要重试
             st.retry_skin = False
             self.bus.emit(Log(f"[{st.display}] 启动失败：{e}"))
             return False
-        st.status, st.detail = "启动中", ""
+        st.status, st.detail = InstanceStatus.STARTING, ""
         return True
 
     def _wait_all(self, pending: list[InstanceState], wait: float) -> None:
         if not pending:
             return
-        # 启动途中可能被停止：stop() 会把 process 置空，这些状态没有进程可等，
-        # 保持「已停止」即可，不能拿它们去 wait_ready（也就不会踩空断言）。
         pending = [st for st in pending if st.plan is not None and st.process is not None]
         if not pending:
             return
@@ -197,14 +254,10 @@ class InstanceManager:
                     ready = bool(fut.result())
                 except Exception:  # noqa: BLE001
                     ready = False
-                if self._stopping:
-                    # 等待期间用户点了停止/关窗：状态已归「已停止」，
-                    # 不能再用本轮结果把它改写回「失败」。
-                    continue
                 if ready:
-                    st.status, st.detail = "运行中", ""
+                    st.status, st.detail = InstanceStatus.RUNNING, ""
                 else:
-                    st.status = "失败"
+                    st.status = InstanceStatus.FAILED
                     st.detail = self._failure_reason(st)
 
     def _failure_reason(self, st: InstanceState) -> str:
@@ -226,16 +279,16 @@ class InstanceManager:
         ready = st.process.wait_ready(st.port, st.plan.host_check, wait) \
             if st.process else False
         if ready:
-            st.status = "运行中"
+            st.status = InstanceStatus.RUNNING
             st.degraded = True
             st.detail = "已降级：本次未使用自定义网页皮肤"
             self.bus.emit(Log(f"[{st.display}] 已不带皮肤启动成功（本次临时降级）"))
         else:
-            st.status = "失败"
+            st.status = InstanceStatus.FAILED
             st.detail = self._failure_reason(st)
 
     def stop(self) -> None:
-        self._stopping = True
+        """同步停止全部实例（只由服务工作线程调用）。"""
         job, self._job = self._job, None
         if job is not None:
             # 先关闭共享 Job：即使个别 terminate 失败，内核也会结束作业内所有进程
@@ -246,6 +299,6 @@ class InstanceManager:
                 st.process = None
             # 主动停止即结束本轮状态：失败项也归「已停止」，否则界面会一直
             # 挂着上一轮的失败详情，看起来像当前仍出错。
-            if st.status != "未启动":
-                st.status = "已停止"
+            if st.status is not InstanceStatus.IDLE:
+                st.status = InstanceStatus.STOPPED
             st.detail = ""

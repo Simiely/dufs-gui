@@ -17,12 +17,11 @@ from tkinter import filedialog, messagebox, ttk
 from core import APP_VERSION, dufsbin, timing
 from core.config import RENDER_MODES, AppConfig, ServerConfig, load_config, save_config
 from core.dufsbin import app_data_dir
+from core.events import (ErrorOccurred, Log, StartFinished, StateChanged,
+                         Stopped)
 from core.netif import apply_saved, default_binds, list_interfaces
 from core.netutil import find_free_port, port_in_use
-from core.service import Hooks, Log, Service, StartFinished
-
-#: 仍代表本轮共享的状态；「已停止」之后界面统一回到配置里的地址
-LIVE_STATUS = frozenset({"运行中", "无响应", "启动中", "失败", "已退出"})
+from core.service import (SERVICE_STATUS_TEXT, Hooks, Service, ServiceStatus)
 
 #: 日志区保留的最大行数；超出后按 TRIM_CHUNK 批量裁剪，避免每行都删一次
 MAX_LOG_LINES = 2000
@@ -74,6 +73,10 @@ class PlainGui(tk.Tk):
         self._bind_items: list = []
         self._url_rows: list[tuple[str, str, str]] = []
         self._closing = False
+        self._drain_after_id = None
+        self._pending_start = False
+        self._pending_stop = False
+        self._runtime_shown: tuple[str, str] | None = None
         self._log_lines = 0
         self._log_scroll_pending = False
         self._preview_suspended = False
@@ -88,7 +91,7 @@ class PlainGui(tk.Tk):
         self._restore()
         timing.mark("state_restored")
         self.protocol("WM_DELETE_WINDOW", self.on_close)
-        self.after(150, self._drain_queues)
+        self._schedule_drain()
         timing.mark("ui_ready")
 
     # ---------------- 变量与配置映射 ----------------
@@ -391,14 +394,6 @@ class PlainGui(tk.Tk):
             self._apply_saved_binds(cfg.effective_binds())
         else:
             self._set_bind_selection(default_binds(self._bind_items))
-        info = self.service.runtime.info
-        if info is None:
-            self._log("未找到 dufs 可执行文件，请手动选择，"
-                      "或运行 tools/fetch_dufs.py 下载")
-        else:
-            self.v_dufs.set(str(info.path))
-            self._log(f"dufs 就绪：{info.path}"
-                      + (f"（{info.version}）" if info.version else ""))
         self._render()
 
     def _refresh_binds(self) -> None:
@@ -414,13 +409,13 @@ class PlainGui(tk.Tk):
 
     # ---------------- 预览与状态渲染 ----------------
     def _active_states(self) -> list:
-        return [st for st in self.service.snapshot().states
-                if (st.bind or "").strip() and st.status in LIVE_STATUS]
+        snap = self.service.snapshot()
+        return [st for st in snap.states if (st.bind or "").strip() and st.live]
 
     def _address_rows(self) -> list[tuple[str, str, str]]:
         states = self._active_states()
         if states:
-            return [(st.url, st.display, st.status) for st in states if st.url]
+            return [(st.url, st.display, st.status_text) for st in states if st.url]
         cfg = self.current_config()
         if not cfg.share_path:
             return []
@@ -467,19 +462,49 @@ class PlainGui(tk.Tk):
             except tk.TclError:
                 pass
 
+    def _sync_runtime(self, snap) -> None:
+        """工作线程定位/更换 dufs 后，把路径与版本同步到界面并记一次日志。"""
+        if not snap.runtime_checked:
+            return
+        key = (snap.runtime_path, snap.runtime_version)
+        if key == self._runtime_shown:
+            return
+        first = self._runtime_shown is None
+        self._runtime_shown = key
+        if snap.runtime_path:
+            self.v_dufs.set(snap.runtime_path)
+            if first:
+                ver = f"（{snap.runtime_version}）" if snap.runtime_version else ""
+                self._log(f"dufs 就绪：{snap.runtime_path}{ver}")
+        elif first:
+            self._log("未找到 dufs 可执行文件，请手动选择，"
+                      "或运行 tools/fetch_dufs.py 下载")
+
     def _render(self) -> None:
         snap = self.service.snapshot()
-        self.v_status.set(snap.status)
-        self.btn_start.configure(state="disabled" if snap.busy else "normal")
-        self.btn_stop.configure(
-            state="normal" if (snap.running and not snap.starting) else "disabled")
-        self._set_config_enabled(not snap.busy)
+        if snap.starting:
+            self._pending_start = False
+        if snap.stopping:
+            self._pending_stop = False
+        busy = bool(snap.busy or self._pending_start or self._pending_stop)
+        if self._pending_stop:
+            text = SERVICE_STATUS_TEXT[ServiceStatus.STOPPING]
+        elif self._pending_start:
+            text = SERVICE_STATUS_TEXT[ServiceStatus.STARTING]
+        else:
+            text = snap.status_text
+        self.v_status.set(text)
+        self.btn_start.configure(state="disabled" if busy else "normal")
+        can_stop = (snap.running and not snap.starting and not snap.stopping
+                    and not self._pending_start and not self._pending_stop)
+        self.btn_stop.configure(state="normal" if can_stop else "disabled")
+        self._set_config_enabled(not busy)
         self._render_urls()
-        failed = self.service.manager.failed_states()
+        self._sync_runtime(snap)
         self.detail_text.configure(state="normal")
         self.detail_text.delete("1.0", "end")
-        if failed:
-            self.detail_text.insert("1.0", self.service.manager.failures_text())
+        if snap.failures_text:
+            self.detail_text.insert("1.0", snap.failures_text)
         self.detail_text.configure(state="disabled")
 
     # ---------------- 按钮动作 ----------------
@@ -490,21 +515,20 @@ class PlainGui(tk.Tk):
         messagebox.showerror(title, message, parent=self)
 
     def _hooks(self) -> Hooks:
-        return Hooks(confirm=self._confirm, error=self._error, pick_dufs=self._pick_dufs)
+        return Hooks(confirm=self._confirm, error=self._error,
+                     pick_dufs=self._choose_dufs_path)
 
     def _start(self) -> None:
         cfg = self.current_config()
         _, port_err = self.port_from_form()
-        if self.service.start(cfg, self._current_labels(), port_error=port_err,
-                              hooks=self._hooks()):
-            try:
-                self.update_idletasks()
-            except tk.TclError:
-                pass
+        if self.service.request_start(cfg, self._current_labels(),
+                                      port_error=port_err, hooks=self._hooks()):
+            self._pending_start = True
         self._render()
 
     def _stop(self) -> None:
-        self.service.stop()
+        if self.service.request_stop():
+            self._pending_stop = True
         self._render()
 
     def _browse_dir(self) -> None:
@@ -572,19 +596,16 @@ class PlainGui(tk.Tk):
             return
         self.v_assets_dir.set(d)
 
-    def _pick_dufs(self) -> None:
-        p = filedialog.askopenfilename(
+    def _choose_dufs_path(self) -> str:
+        return filedialog.askopenfilename(
             title="选择 dufs 可执行文件",
-            filetypes=[("可执行文件", "*.exe;dufs"), ("所有文件", "*.*")], parent=self)
-        if not p:
-            return
-        try:
-            info = self.service.runtime.adopt(p)
-        except OSError as e:
-            messagebox.showerror("无法使用", str(e), parent=self)
-            return
-        self.v_dufs.set(str(info.path))
-        self._log(f"已更换 dufs：{info.path}")
+            filetypes=[("可执行文件", "*.exe;dufs"), ("所有文件", "*.*")],
+            parent=self) or ""
+
+    def _pick_dufs(self) -> None:
+        p = self._choose_dufs_path()
+        if p:
+            self.service.request_adopt(p)
 
     def _selected_url(self) -> str:
         picked = self.lb_urls.curselection()
@@ -605,7 +626,7 @@ class PlainGui(tk.Tk):
         url = self._selected_url()
         if not url:
             return
-        if url not in {st.url for st in self.service.manager.running_states}:
+        if url not in self.service.snapshot().running_urls:
             self._log("服务未运行，请先开启共享")
             messagebox.showinfo("服务未运行", "请先开启共享，再打开网页。", parent=self)
             return
@@ -695,19 +716,57 @@ class PlainGui(tk.Tk):
         self._log(f"日志已导出：{p}")
 
     # ---------------- 事件泵与关闭 ----------------
+    def _cancel_drain(self) -> None:
+        if self._drain_after_id is not None:
+            try:
+                self.after_cancel(self._drain_after_id)
+            except tk.TclError:
+                pass
+            self._drain_after_id = None
+
+    def _schedule_drain(self) -> None:
+        self._cancel_drain()
+        try:
+            self._drain_after_id = self.after(150, self._drain_queues)
+        except tk.TclError:
+            self._drain_after_id = None
+
+    def destroy(self) -> None:
+        self._cancel_drain()
+        super().destroy()
+
     def _drain_queues(self) -> None:
+        self._cancel_drain()
         if self._closing:
             return
         events = self.service.drain(400)
         lines = [e.text for e in events if isinstance(e, Log)]
         if lines:
             self._append_logs(lines)
-        if any(not isinstance(e, Log) for e in events):
-            if any(isinstance(e, StartFinished) for e in events) and self.service.running:
+        changed = False
+        for e in events:
+            if isinstance(e, Log):
+                continue
+            changed = True
+            if isinstance(e, StateChanged):
+                if e.reason == "starting":
+                    self._pending_start = False
+                elif e.reason == "stopping":
+                    self._pending_stop = False
+            elif isinstance(e, StartFinished):
+                self._pending_start = False
+            elif isinstance(e, Stopped):
+                self._pending_stop = False
+            elif isinstance(e, ErrorOccurred):
+                self._error(e.title, e.message)
+        if changed:
+            if (any(isinstance(e, StartFinished) for e in events)
+                    and not self._pending_stop
+                    and self.service.snapshot().running):
                 self._save()
             self._render()
         if not self._closing:
-            self.after(150, self._drain_queues)
+            self._schedule_drain()
 
     def report_callback_exception(self, exc, val, tb) -> None:
         import traceback
@@ -726,14 +785,15 @@ class PlainGui(tk.Tk):
             pass
 
     def on_close(self) -> None:
-        if self.service.active:
+        snap = self.service.snapshot()
+        if snap.busy or self._pending_start or self._pending_stop:
             if not messagebox.askyesno(
                     "退出", "服务正在运行或启动中，退出将停止共享，确定吗？",
                     parent=self):
                 return
         self._closing = True
         try:
-            self.service.shutdown()
+            self.service.request_shutdown()
             self._save()
         finally:
             self.destroy()

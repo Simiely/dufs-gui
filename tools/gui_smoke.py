@@ -22,6 +22,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from dataclasses import replace
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -66,12 +67,27 @@ def pump(gui, seconds: float) -> None:
         time.sleep(0.02)
 
 
+def pump_until(gui, predicate, timeout: float = 5.0) -> bool:
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            gui.update()
+        except Exception:  # noqa: BLE001
+            return predicate()
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return bool(predicate())
+
+
 def start_and_wait(gui, timeout: float = 25.0) -> tuple[float, tuple]:
     t0 = time.time()
     gui._start()
     gui.update()
-    snap = (gui.service.starting, gui.v_status.get(), str(gui.btn_start.cget("state")))
-    while gui.service.starting and time.time() - t0 < timeout:
+    snap = (gui.service.snapshot().starting or gui._pending_start,
+            gui.v_status.get(), str(gui.btn_start.cget("state")))
+    while (gui.service.snapshot().starting or gui._pending_start) \
+            and time.time() - t0 < timeout:
         gui.update()
         time.sleep(0.03)
     return time.time() - t0, snap
@@ -88,8 +104,9 @@ def main() -> int:
     os.environ["LOCALAPPDATA"] = tmp_home
 
     import app as appmod  # noqa: E402
-    from core.instances import InstanceState  # noqa: E402
+    from core.instances import InstanceStatus, InstanceView  # noqa: E402
     from core.netutil import find_free_port  # noqa: E402
+    from core.service import Level, ServiceStatus  # noqa: E402
 
     shot_dir = Path(args.shots).resolve() if args.shots else None
     grab = None
@@ -118,6 +135,8 @@ def main() -> int:
     try:
         gui.attributes("-topmost", True)
         pump(gui, 0.6)
+        pump_until(gui, lambda: gui.service.snapshot().runtime_checked, 5.0)
+        pump(gui, 0.1)
         shot(gui, "01-idle")
         check("界面可构建", gui.v_status.get() == "未启动", gui.v_status.get())
         check("主界面控件已映射",
@@ -168,7 +187,12 @@ def main() -> int:
                   clip == f"http://127.0.0.1:{port}/", clip)
 
             gui._stop()
-            pump(gui, 0.5)
+            pump_until(
+                gui,
+                lambda: gui.service.snapshot().status is ServiceStatus.IDLE
+                and str(gui.btn_start.cget("state")) == "normal",
+                4.0)
+            pump(gui, 0.1)
             with socket.socket() as s:
                 s.settimeout(0.4)
                 released = s.connect_ex(("127.0.0.1", port)) != 0
@@ -180,20 +204,24 @@ def main() -> int:
         else:
             print("[SKIP] 缺少 bin/dufs.exe 或 127.0.0.1 网卡，跳过启动/停止检查")
 
-        # 失败详情：有失败项时直接展示在右侧文本框
-        gui.service.manager.states = [
-            InstanceState(bind="127.0.0.1", label="仅本机",
-                          url=f"http://127.0.0.1:{port}/", port=port,
-                          status="失败", detail="端口已被占用"),
-        ]
-        gui.service._set_status("启动失败", "err")
+        # 失败详情：用一份只读失败快照驱动渲染（工作线程拥有真实状态，这里只做展示验证）
+        original_snap = gui.service.snapshot()
+        failed_view = InstanceView(
+            bind="127.0.0.1", label="仅本机",
+            url=f"http://127.0.0.1:{port}/", port=port,
+            status=InstanceStatus.FAILED, status_text="失败",
+            detail="端口已被占用", degraded=False)
+        gui.service._snapshot = replace(
+            original_snap, status=ServiceStatus.FAILED, status_text="启动失败",
+            level=Level.ERR, starting=False, stopping=False, running=False,
+            busy=False, states=(failed_view,),
+            failures_text="仅本机：端口已被占用", running_urls=())
         gui._render()
         pump(gui, 0.4)
         shot(gui, "03-failure-detail")
         shown = gui.detail_text.get("1.0", "end").strip()
         check("失败详情可见", "端口已被占用" in shown, shown)
-        gui.service.manager.states = []
-        gui.service._set_status("未启动", "idle")
+        gui.service._snapshot = original_snap
         gui._render()
         pump(gui, 0.2)
         check("清除失败后详情为空",
