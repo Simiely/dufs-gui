@@ -31,15 +31,15 @@ related: []
 | C-09 | 当前配置自动保存 | `app.py`、`core/config.py`、`ui/layout.py` | 启动成功或退出时保存当前表单到 current_config；界面无方案列表/保存/删除 |
 | C-10 | 高级设置弹窗骨架 | `ui/advanced.py` | 16px 外边距、卡片分组、可滚动、固定深色、统一关闭清理 |
 | C-11 | 网页外观（标题 / 图标） | `app.py`、`ui/advanced.py` | 标题最长 48 字符；只改网页标签不改窗口标题；图标限 .ico/留空默认 |
-| C-12 | 网页能力与渲染 | `core/config.py`、`ui/advanced.py` | 上传/删除/搜索/打包/符号链接/CORS/美化界面；隐藏规则；渲染模式 |
-| C-13 | 运行日志落盘 | `app.py`、`ui/advanced.py`、`core/service.py` | 可选保存文件与路径；留空用默认路径 |
+| C-12 | 网页端能力 | `core/config.py`、`ui/advanced.py` | 上传/删除/搜索/打包/符号链接/CORS/美化界面；隐藏规则/渲染模式已移除 |
+| C-13 | 下载完成日志 | `core/downloads.py`、`core/service.py` | 解析成功的 GET 文件/`?zip` 访问日志，输出「下载完成：路径（来自 IP） · 当前无下载 / 还有 N 个在下载」；dufs 只在开始响应时写日志，非字节级完成校验 |
 | C-14 | HTTPS 与访问口令 | `core/config.py`、`ui/advanced.py` | 证书/私钥同时有效才启用 HTTPS；口令参数日志脱敏 |
 | C-15 | 网页皮肤与 dufs 程序 | `app.py`、`core/dufsbin.py`、`core/webtweak.py`、`core/service.py`、`core/launch.py` | 校验 assets 与文件校验和；dufs 路径选择同步/异步接管 |
 | C-16 | 启动前纯校验与提交 | `core/config.py`、`app.py` | UI 线程只做内存校验与提交命令，不做网络/磁盘重活 |
 | C-17 | 启停状态机与协作取消 | `core/service.py`、`app.py` | 启动/停止/重试可协作取消；单调时钟截止；UI 展示 pending |
 | C-18 | 多地址并行启动与健康检查 | `core/service.py`、`core/launch.py` | 多地址并行、逐地址状态、部分失败降级/失败详情 |
 | C-19 | 服务状态卡与失败详情 | `ui/layout.py`、`app.py`、`core/service.py` | 状态灯/文字/失败摘要；详情 3–6 行可展开收起 |
-| C-20 | 运行日志区 | `ui/layout.py`、`app.py` | 批处理追加、最多 2000 行、向上翻不强制滚底、复制/清空/导出 |
+| C-20 | 运行日志区 | `ui/layout.py`、`app.py` | 批处理追加、含下载完成提示、最多 2000 行、向上翻不强制滚底、复制/清空/导出 |
 | C-21 | 关闭与收尾 | `app.py`、`core/service.py` | 运行中确认；优雅关闭服务并落盘；销毁取消 Tk 回调 |
 | C-22 | 固定深色主题与自绘控件 | `ui/theme.py`、`ui/widgets.py` | 禁止 ttk/系统 messagebox；FlatButton/Checkbutton/Scrollbar 全深色 |
 | C-23 | 自绘深色对话框 | `ui/dialogs.py` | 输入/确认/提示/警告/错误；Esc 取消/Return 确认；主按钮加粗 |

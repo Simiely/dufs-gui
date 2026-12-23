@@ -42,11 +42,11 @@ related: []
 - [第 6 批改造报告](round-report.md) — 圆角 / 网页标题 / 站点图标 / 版本号的落地证据
 - [启动实测](startup-benchmark-20261104.md) — 「单文件外壳 + onedir 缓存」的取舍依据
 
-## 场景走查（v1.8.8）
+## 场景走查（v1.8.9）
 
-- [能力清单](walkthrough/capabilities.md) — 走查基线：30 条能力（C-ID）与真源位置（平面深色经典 tk；已移除配置方案）
+- [能力清单](walkthrough/capabilities.md) — 走查基线：30 条能力（C-ID）与真源位置（平面深色经典 tk；已移除配置方案；高级设置已精简并含下载完成日志）
 - [素材剧本](walkthrough/scenarios.md) — 28 条操作链（S-ID）+ 覆盖矩阵对账
-- [走查报告](walkthrough/report.md) — 第 1–4 轮缺陷走查（16 项，2 🔴，15 修 1 记录）+ 第 5 轮产品裁剪移除配置方案；290 项测试全绿
+- [走查报告](walkthrough/report.md) — 第 1–4 轮缺陷走查（16 项，2 🔴，15 修 1 记录）+ 第 5 轮移除配置方案 + 第 6 轮高级设置精简与下载日志；296 项测试全绿（skipped=1）
 
 ## 维护记录
 
