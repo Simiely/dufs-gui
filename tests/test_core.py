@@ -202,26 +202,32 @@ class ConfigTest(unittest.TestCase):
     def test_persist(self):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "config.json"
-            cfg = AppConfig(profiles={"x": {"port": 1}})
+            cfg = AppConfig(current_config={"port": 1})
             save_config(cfg, p)
             back = load_config(p)
-            self.assertEqual(back.profiles["x"]["port"], 1)
+            self.assertEqual(back.current_config["port"], 1)
             self.assertNotIn("recent_paths", p.read_text(encoding="utf-8"))
+            self.assertNotIn("profiles", p.read_text(encoding="utf-8"))
 
-    def test_missing_current_profile_cleared_with_notice(self):
+    def test_legacy_profiles_removed_and_selected_profile_salvaged(self):
         cfg = AppConfig.from_dict({
             "profiles": {"工作": {"port": 6001}},
-            "current": "已删除的方案",
-            "current_config": {"port": 6001},
+            "current": "工作",
+            "current_config": {},
         })
-        self.assertEqual(cfg.current, "")
-        self.assertIn("不存在", cfg.notice)
-        ok = AppConfig.from_dict({
+        self.assertFalse(hasattr(cfg, "profiles"))
+        self.assertFalse(hasattr(cfg, "current"))
+        self.assertEqual(cfg.current_config["port"], 6001)
+        self.assertIn("配置方案", cfg.notice)
+        self.assertNotIn("profiles", cfg.to_dict())
+        self.assertNotIn("current", cfg.to_dict())
+        raw = AppConfig.from_dict({
             "profiles": {"工作": {"port": 6001}},
             "current": "工作",
-            "current_config": {"port": 6001},
+            "current_config": {"port": 7000},
         })
-        self.assertEqual(ok.current, "工作")
+        self.assertEqual(raw.current_config["port"], 7000,
+                         "已有 current_config 时优先保留当前配置")
 
     def test_web_title_validation(self):
         """网页标题做清洗与长度限制；空值表示使用 dufs 官方标题。"""

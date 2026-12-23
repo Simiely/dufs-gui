@@ -118,14 +118,12 @@ class AppTestBase(unittest.TestCase):
         self._stack.close()
         self.tmp.cleanup()
 
-    def make_gui(self, saved: dict | None = None, notice: str = "",
-                 profiles: dict | None = None, current: str = ""):
+    def make_gui(self, saved: dict | None = None, notice: str = ""):
         fake = FakeService()
         self.fake = fake
-        if saved is not None or profiles is not None:
-            self.loaded = AppConfig(
-                profiles=dict(profiles or {}), current=current,
-                current_config=dict(saved or {}), notice=notice)
+        if saved is not None or notice:
+            self.loaded = AppConfig(current_config=dict(saved or {}),
+                                    notice=notice)
         self._stack.enter_context(mock.patch.object(
             self.appmod, "Service", return_value=fake))
         gui = self.appmod.PlainGui()
@@ -160,20 +158,23 @@ class LayoutAndRenderTest(AppTestBase):
         self.assertEqual(int(gui.right_col.grid_rowconfigure(1)["weight"]), 1)
         for name in ("ent_path", "btn_browse", "btn_open_dir", "addr_list",
                      "aux_canvas", "btn_binds", "ent_port", "btn_port",
-                     "cmb_profile", "btn_adv", "dot", "lbl_status",
+                     "btn_adv", "dot", "lbl_status",
                      "status_rows_host", "detail_holder", "detail_text",
                      "btn_detail_toggle", "log_text", "log_vsb", "log_hsb"):
             self.assertTrue(hasattr(gui, name), f"缺少控件 {name}")
+        self.assertFalse(hasattr(gui, "cmb_profile"),
+                         "配置方案卡已移除")
+        self.assertFalse(hasattr(gui, "v_profile"))
 
-    def test_path_card_compacts_and_option_menu_uses_dark_indicator(self):
-        from ui.theme import DARK as theme_dark
+    def test_path_card_compacts_and_profile_widgets_removed(self):
         gui = self.make_gui()
         gui._on_path_card_resize(mock.Mock(width=300))
         self.assertEqual(gui.btn_open_dir.cget("text"), "目录")
         gui._on_path_card_resize(mock.Mock(width=500))
         self.assertEqual(gui.btn_open_dir.cget("text"), "打开目录")
-        self.assertEqual(str(gui.cmb_profile["menu"].cget("selectcolor")),
-                         theme_dark["fg"])
+        self.assertFalse(hasattr(gui, "_save_profile"))
+        self.assertFalse(hasattr(gui, "_delete_profile"))
+        self.assertTrue(hasattr(gui, "btn_adv"))
 
     def test_restore_maps_saved_config_and_preview(self):
         gui = self.make_gui(saved={
@@ -664,66 +665,7 @@ class ActionsTest(AppTestBase):
 
 
 @unittest.skipUnless(TK_AVAILABLE, "当前环境无法创建隐藏 Tk")
-class ProfileAndAdvancedTest(AppTestBase):
-    def test_profiles_save_switch_delete(self):
-        gui = self.make_gui(
-            saved={"share_path": self.share, "port": 5123,
-                   "binds": ["127.0.0.1"]},
-            profiles={"工作": {"share_path": self.share, "port": 6001,
-                              "binds": ["127.0.0.1"]}},
-            current="工作")
-        self.assertEqual(gui.v_profile.get(), "工作")
-        with mock.patch.object(self.appmod.dialogs, "ask_string",
-                               return_value="家里"):
-            gui._save_profile()
-        self.assertIn("家里", gui.app_cfg.profiles)
-        self.assertEqual(gui.v_profile.get(), "家里")
-        self.assertIn("已保存方案：家里", self.log_text(gui))
-        self.assertEqual(self.save_calls[-1].profiles["家里"]["port"], 5123)
-
-        gui.v_profile.set("工作")
-        gui._switch_profile()
-        self.assertEqual(gui.v_port.get(), "6001")
-        self.assertIn("已切换到方案：工作", self.log_text(gui))
-
-        with mock.patch.object(self.appmod.dialogs, "ask_yes_no",
-                               return_value=False) as ask:
-            gui.v_profile.set("工作")
-            gui._delete_profile()
-            ask.assert_called_once()
-        self.assertIn("工作", gui.app_cfg.profiles)
-        with mock.patch.object(self.appmod.dialogs, "ask_yes_no",
-                               return_value=True):
-            gui.v_profile.set("工作")
-            gui._delete_profile()
-        self.assertNotIn("工作", gui.app_cfg.profiles)
-        self.assertEqual(gui.v_profile.get(), "")
-
-    def test_delete_profile_clears_current_and_keeps_other_selection(self):
-        gui = self.make_gui(
-            saved={"share_path": self.share, "port": 5123,
-                   "binds": ["127.0.0.1"]},
-            profiles={
-                "工作": {"share_path": self.share, "port": 6001,
-                         "binds": ["127.0.0.1"]},
-                "家里": {"share_path": self.share, "port": 6002,
-                         "binds": ["127.0.0.1"]},
-            }, current="工作")
-        with mock.patch.object(self.appmod.dialogs, "ask_yes_no",
-                               return_value=True):
-            gui.v_profile.set("家里")
-            gui._delete_profile()
-        self.assertNotIn("家里", gui.app_cfg.profiles)
-        self.assertEqual(gui.app_cfg.current, "工作")
-        self.assertEqual(gui.v_profile.get(), "工作")
-        with mock.patch.object(self.appmod.dialogs, "ask_yes_no",
-                               return_value=True):
-            gui.v_profile.set("工作")
-            gui._delete_profile()
-        self.assertNotIn("工作", gui.app_cfg.profiles)
-        self.assertEqual(gui.app_cfg.current, "")
-        self.assertEqual(gui.v_profile.get(), "")
-
+class AdvancedDialogTest(AppTestBase):
     def test_advanced_close_button_cleanup_margins_and_busy_lock(self):
         gui = self.make_gui(saved={
             "share_path": self.share, "port": 5123, "binds": ["127.0.0.1"]})

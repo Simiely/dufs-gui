@@ -39,9 +39,12 @@ class ConfigMigrationTest(unittest.TestCase):
         cfg = load_config(self.path)
         self.assertEqual(cfg.config_version, CONFIG_VERSION)
         self.assertIn("升级", cfg.notice)
-        self.assertEqual(cfg.profiles["p1"]["port"], 5001)
+        self.assertFalse(hasattr(cfg, "profiles"), "配置方案已移除")
+        self.assertFalse(hasattr(cfg, "current"), "配置方案 current 已移除")
+        self.assertIn("配置方案", cfg.notice)
         # 类型不符 -> 回落默认 False，而不是把字符串 "no" 当布尔
-        self.assertFalse(cfg.profiles["p1"]["allow_delete"])
+        self.assertFalse(ServerConfig.from_dict(
+            {"allow_delete": "no"}).allow_delete)
         # 旧版的 dark_mode 字段已移除，载入时忽略且不再回写
         self.assertFalse(hasattr(cfg, "dark_mode"))
         self.assertEqual(cfg.current_config["port"], 4000)
@@ -54,17 +57,30 @@ class ConfigMigrationTest(unittest.TestCase):
         self.assertFalse(hasattr(cfg, "recent_paths"))
 
     def test_saved_config_contains_version_and_roundtrips(self):
-        cfg = AppConfig(profiles={"p": {"port": 6000}}, current="p",
-                        current_config={"bind": "127.0.0.1"})
+        cfg = AppConfig(current_config={"port": 6000, "bind": "127.0.0.1"})
         save_config(cfg, self.path)
         raw = json.loads(self.path.read_text(encoding="utf-8"))
         self.assertEqual(raw["config_version"], CONFIG_VERSION)
         self.assertNotIn("notice", raw)
         self.assertNotIn("dark_mode", raw, "固定深色后不再持久化主题状态")
         self.assertNotIn("recent_paths", raw, "「最近目录」功能已删除")
+        self.assertNotIn("profiles", raw, "配置方案已移除")
+        self.assertNotIn("current", raw, "配置方案 current 已移除")
         back = load_config(self.path)
-        self.assertEqual(back.profiles["p"]["port"], 6000)
+        self.assertEqual(back.current_config["port"], 6000)
         self.assertEqual(back.notice, "")
+
+    def test_legacy_profiles_salvaged_into_current_config(self):
+        self._write({"profiles": {"p": {"port": 6000}},
+                     "current": "p"})
+        cfg = load_config(self.path)
+        self.assertEqual(cfg.current_config["port"], 6000)
+        self.assertIn("配置方案", cfg.notice)
+        save_config(cfg, self.path)
+        raw = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertNotIn("profiles", raw)
+        self.assertNotIn("current", raw)
+        self.assertEqual(load_config(self.path).current_config["port"], 6000)
 
     def test_bad_json_is_backed_up_and_defaults_used(self):
         self.path.write_text("{not json", encoding="utf-8")
@@ -73,7 +89,7 @@ class ConfigMigrationTest(unittest.TestCase):
         self.assertTrue(bad.is_file(), "坏配置必须备份到 config.bad.json")
         self.assertFalse(self.path.exists(), "坏文件应移走，避免下次继续读取")
         self.assertIsInstance(cfg, AppConfig)
-        self.assertEqual(cfg.profiles, {})
+        self.assertEqual(cfg.current_config, {})
         self.assertIn("已备份为 config.bad.json", cfg.notice)
         self.assertEqual(bad.read_text(encoding="utf-8"), "{not json")
 
@@ -82,7 +98,8 @@ class ConfigMigrationTest(unittest.TestCase):
                      "profiles": {"x": {"port": 7000}}})
         cfg = load_config(self.path)
         self.assertTrue(self.path.with_name("config.bad.json").is_file())
-        self.assertEqual(cfg.profiles, {}, "未知版本不能按当前 schema 猜测读取")
+        self.assertEqual(cfg.current_config, {},
+                         "未知版本不能按当前 schema 猜测读取")
         self.assertIn("高于当前支持", cfg.notice)
 
     def test_bad_field_types_are_ignored_per_field(self):
@@ -94,11 +111,11 @@ class ConfigMigrationTest(unittest.TestCase):
             "current_config": ["not-a-dict"],
         })
         cfg = load_config(self.path)
-        self.assertEqual(list(cfg.profiles), ["ok"])
-        self.assertEqual(cfg.profiles["ok"]["port"], 6000)
+        self.assertFalse(hasattr(cfg, "profiles"), "配置方案字段应被忽略")
         self.assertFalse(hasattr(cfg, "dark_mode"), "已删除的主题字段应被忽略")
         self.assertEqual(cfg.current_config, {})
         self.assertIn("类型无效", cfg.notice)
+        self.assertIn("配置方案", cfg.notice)
 
     def test_recent_history_backed_up_once_then_dropped(self):
         """已落盘的「最近目录」：备份一次、日志提示、下次保存即从配置消失。"""
@@ -118,13 +135,13 @@ class ConfigMigrationTest(unittest.TestCase):
         self.assertEqual(len(list(self.path.parent.glob("config.recent-backup-*.json"))), 1)
 
     def test_save_is_atomic_and_keeps_old_file_on_failure(self):
-        cfg = AppConfig(profiles={"p": {"port": 5000}})
+        cfg = AppConfig(current_config={"port": 5000})
         save_config(cfg, self.path)
         before = self.path.read_text(encoding="utf-8")
 
         with mock.patch("core.config.os.replace", side_effect=OSError("boom")):
             with self.assertRaises(OSError):
-                save_config(AppConfig(profiles={"q": {"port": 6000}}), self.path)
+                save_config(AppConfig(current_config={"port": 6000}), self.path)
 
         self.assertEqual(self.path.read_text(encoding="utf-8"), before,
                          "写失败时不得破坏已有配置")
