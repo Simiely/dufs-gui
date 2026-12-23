@@ -1,0 +1,651 @@
+"""主界面 app.py 的离屏自动化测试：用隐藏 Tk + 假 Service 验证界面逻辑。"""
+
+from __future__ import annotations
+
+import contextlib
+import sys
+import tempfile
+import tkinter as tk
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+
+def _tk_available() -> bool:
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        root.destroy()
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+TK_AVAILABLE = _tk_available()
+
+from core.config import AppConfig, ServerConfig  # noqa: E402
+from core.events import (ErrorOccurred, Log, StartFinished,  # noqa: E402
+                         StateChanged, Stopped)
+from core.instances import InstanceStatus, InstanceView  # noqa: E402
+from core.netif import NetIf  # noqa: E402
+from core.service import (Hooks, Level, ServiceSnapshot,  # noqa: E402
+                          ServiceStatus)
+
+
+def make_snap(**kw) -> ServiceSnapshot:
+    base = dict(
+        status=ServiceStatus.IDLE, status_text="未启动", level=Level.IDLE,
+        starting=False, stopping=False, running=False, busy=False,
+        states=(), failures_text="", running_urls=(),
+        runtime_path="C:/fake/dufs.exe", runtime_version="v0.47.0",
+        runtime_checked=True)
+    base.update(kw)
+    return ServiceSnapshot(**base)
+
+
+class FakeService:
+    def __init__(self) -> None:
+        self.snap = make_snap()
+        self.events: list = []
+        self.start_calls: list = []
+        self.start_result = True
+        self.stop_calls = 0
+        self.stop_result = True
+        self.adopt_calls: list[str] = []
+        self.shutdown_calls = 0
+
+    def snapshot(self) -> ServiceSnapshot:
+        return self.snap
+
+    @property
+    def active(self) -> bool:
+        return self.snap.busy
+
+    def drain(self, max_events=400):
+        out, self.events = self.events[:max_events], self.events[max_events:]
+        return out
+
+    def request_start(self, cfg, labels=None, *, port_error="", hooks):
+        self.start_calls.append((cfg, labels, port_error, hooks))
+        return self.start_result
+
+    def request_stop(self):
+        self.stop_calls += 1
+        return self.stop_result
+
+    def request_adopt(self, path):
+        self.adopt_calls.append(path)
+
+    def request_shutdown(self):
+        self.shutdown_calls += 1
+
+
+def fake_interfaces():
+    return [
+        NetIf("回环", "127.0.0.1", 4, "loopback", True, True),
+        NetIf("以太网", "10.0.0.5", 4, "ethernet", True, False),
+    ]
+
+
+@unittest.skipUnless(TK_AVAILABLE, "当前环境无法创建隐藏 Tk")
+class AppTestBase(unittest.TestCase):
+    def setUp(self):
+        import app as appmod
+
+        self.appmod = appmod
+        self.tmp = tempfile.TemporaryDirectory()
+        self.share = self.tmp.name
+        self.save_calls: list[AppConfig] = []
+        self.loaded = AppConfig()
+        self._stack = contextlib.ExitStack()
+        self._stack.enter_context(mock.patch.object(appmod.timing, "mark"))
+        self._stack.enter_context(mock.patch.object(
+            appmod, "list_interfaces", fake_interfaces))
+        self._stack.enter_context(mock.patch.object(
+            appmod, "save_config",
+            side_effect=lambda cfg, *a, **k: self.save_calls.append(cfg)))
+        self._stack.enter_context(mock.patch.object(
+            appmod, "load_config", side_effect=lambda *a, **k: self.loaded))
+
+    def tearDown(self):
+        self._stack.close()
+        self.tmp.cleanup()
+
+    def make_gui(self, saved: dict | None = None, notice: str = ""):
+        fake = FakeService()
+        self.fake = fake
+        if saved is not None:
+            self.loaded = AppConfig(current_config=dict(saved), notice=notice)
+        self._stack.enter_context(mock.patch.object(
+            self.appmod, "Service", return_value=fake))
+        gui = self.appmod.PlainGui()
+        gui.withdraw()
+
+        def cleanup():
+            try:
+                gui.destroy()
+            except tk.TclError:
+                pass
+        self.addCleanup(cleanup)
+        gui.update_idletasks()
+        return gui
+
+    def log_text(self, gui) -> str:
+        return gui.log_text.get("1.0", "end")
+
+
+@unittest.skipUnless(TK_AVAILABLE, "当前环境无法创建隐藏 Tk")
+class FormAndRenderTest(AppTestBase):
+    def test_restore_maps_saved_config_and_preview(self):
+        gui = self.make_gui(saved={
+            "share_path": self.share, "port": 5123, "bind": "127.0.0.1",
+            "binds": ["127.0.0.1"], "path_prefix": "/files", "allow_delete": True,
+        })
+        self.assertEqual(gui.v_path.get(), self.share)
+        self.assertEqual(gui.v_port.get(), "5123")
+        self.assertTrue(gui.v_delete.get())
+        self.assertEqual(gui.selected_binds(), ["127.0.0.1"])
+        self.assertEqual(len(gui._url_rows), 1)
+        self.assertEqual(gui._url_rows[0][0],
+                         "http://127.0.0.1:5123/files/")
+        self.assertEqual(gui._url_rows[0][2], "预览")
+        self.assertIn("[预览]", gui.lb_urls.get(0))
+        self.assertEqual(gui.v_status.get(), "未启动")
+        self.assertEqual(gui.v_dufs.get(), "C:/fake/dufs.exe")
+        self.assertIn("dufs 就绪：C:/fake/dufs.exe（v0.47.0）",
+                      self.log_text(gui))
+        self.assertEqual(str(gui.btn_start.cget("state")), "normal")
+        self.assertEqual(str(gui.btn_stop.cget("state")), "disabled")
+
+    def test_notice_and_invalid_saved_binds_logged(self):
+        gui = self.make_gui(saved={
+            "share_path": self.share, "bind": "192.0.2.99",
+            "binds": ["192.0.2.99", "127.0.0.1"],
+        }, notice="配置已升级")
+        text = self.log_text(gui)
+        self.assertIn("配置：配置已升级", text)
+        self.assertIn("以下监听地址已失效，已自动回退：192.0.2.99", text)
+        self.assertEqual(gui.selected_binds(), ["127.0.0.1"])
+
+    def test_preview_traces_port_and_prefix(self):
+        gui = self.make_gui(saved={
+            "share_path": self.share, "port": 5123, "binds": ["127.0.0.1"]})
+        gui.v_port.set("6000")
+        gui.update_idletasks()
+        self.assertIn("http://127.0.0.1:6000/", gui.lb_urls.get(0))
+        gui.v_prefix.set("share")
+        gui.update_idletasks()
+        self.assertIn("http://127.0.0.1:6000/share/", gui.lb_urls.get(0))
+        gui.v_port.set("bad")
+        gui.update_idletasks()
+        self.assertEqual(gui._url_rows, [])
+        self.assertIn("端口必须是 1-65535 的整数", gui.lbl_url_hint.cget("text"))
+        gui.v_port.set("")
+        gui.update_idletasks()
+        self.assertIn("端口不能为空", gui.lbl_url_hint.cget("text"))
+        gui.v_path.set("")
+        gui.v_port.set("5000")
+        gui.update_idletasks()
+        self.assertIn("尚未选择共享地址", gui.lbl_url_hint.cget("text"))
+
+    def test_port_from_form_validation_and_fallback(self):
+        gui = self.make_gui(saved={
+            "share_path": self.share, "port": 5123, "binds": ["127.0.0.1"]})
+        self.assertEqual(gui.port_from_form(), (5123, ""))
+        gui.v_port.set("70000")
+        self.assertEqual(gui.port_from_form(), (None, "端口需在 1-65535 之间"))
+        gui.v_port.set("abc")
+        self.assertEqual(gui.port_from_form(),
+                         (None, "端口必须是 1-65535 的整数"))
+        gui.v_port.set("6200")
+        self.assertEqual(gui.port_from_form(), (6200, ""))
+        gui.v_port.set("abc")
+        cfg = gui.current_config()
+        self.assertEqual(cfg.port, 6200, "非法输入时回退到最近一次合法端口")
+
+    def test_load_to_form_and_current_config_roundtrip(self):
+        gui = self.make_gui()
+        cfg = ServerConfig(
+            share_path=self.share, bind="127.0.0.1", binds=["127.0.0.1"],
+            port=5210, path_prefix="/p", allow_upload=False, allow_delete=True,
+            allow_search=False, allow_archive=False, allow_symlink=True,
+            enable_cors=True, custom_ui=False, assets_dir="D:/skin",
+            web_title="标题", favicon_path="D:/fav.ico", hidden="secret",
+            render_mode="单页应用 SPA", save_log=True, log_path="D:/a.log",
+            tls_cert="D:/c.crt", tls_key="D:/c.key", auth_user="u",
+            auth_pass="p")
+        gui.load_to_form(cfg)
+        self.assertEqual(gui._current_labels()["127.0.0.1"], "仅本机")
+        gui._set_bind_selection(["127.0.0.1"])
+        self.assertEqual(gui.selected_binds(), ["127.0.0.1"])
+        got = gui.current_config()
+        self.assertEqual(got.to_dict(),
+                         replace(cfg, binds=list(cfg.binds)).to_dict())
+
+    def test_address_rows_use_snapshot_views(self):
+        gui = self.make_gui()
+        view = InstanceView(
+            bind="127.0.0.1", label="仅本机", url="http://127.0.0.1:5123/",
+            port=5123, status=InstanceStatus.RUNNING, status_text="运行中",
+            detail="", degraded=False)
+        self.fake.snap = make_snap(
+            status=ServiceStatus.RUNNING, status_text="运行中", level=Level.RUN,
+            running=True, busy=True, states=(view,),
+            running_urls=(view.url,))
+        gui._render()
+        row = gui.lb_urls.get(0)
+        self.assertIn("[运行中]", row)
+        self.assertNotIn("InstanceStatus", row)
+        self.assertEqual(str(gui.btn_stop.cget("state")), "normal")
+        self.assertEqual(str(gui.btn_start.cget("state")), "disabled")
+        for w in gui.config_widgets:
+            self.assertEqual(str(w.cget("state")), "disabled")
+
+    def test_failure_detail_and_clear(self):
+        gui = self.make_gui()
+        self.fake.snap = make_snap(
+            status=ServiceStatus.FAILED, status_text="启动失败", level=Level.ERR,
+            failures_text="仅本机：端口占用")
+        gui._render()
+        self.assertEqual(
+            gui.detail_text.get("1.0", "end").strip(), "仅本机：端口占用")
+        self.fake.snap = make_snap()
+        gui._render()
+        self.assertEqual(gui.detail_text.get("1.0", "end").strip(), "")
+
+    def test_sync_runtime_waits_then_logs_once_and_updates_on_adopt(self):
+        self.loaded = AppConfig()
+        fake = FakeService()
+        fake.snap = make_snap(runtime_checked=False, runtime_path="",
+                              runtime_version="")
+        self.fake = fake
+        self._stack.enter_context(mock.patch.object(
+            self.appmod, "Service", return_value=fake))
+        gui = self.appmod.PlainGui()
+        gui.withdraw()
+        self.addCleanup(lambda: gui.destroy() if gui.winfo_exists() else None)
+        self.assertNotIn("未找到 dufs", self.log_text(gui))
+        self.assertNotIn("dufs 就绪", self.log_text(gui))
+        fake.snap = make_snap(runtime_checked=True, runtime_path="",
+                              runtime_version="")
+        gui._render()
+        self.assertIn("未找到 dufs 可执行文件", self.log_text(gui))
+        gui._render()
+        self.assertEqual(self.log_text(gui).count("未找到 dufs 可执行文件"), 1)
+        fake.snap = make_snap(runtime_checked=True,
+                              runtime_path="C:/new/dufs.exe",
+                              runtime_version="v0.48.0")
+        gui._render()
+        self.assertEqual(gui.v_dufs.get(), "C:/new/dufs.exe")
+        self.assertEqual(self.log_text(gui).count("dufs 就绪"), 0)
+
+    def test_refresh_binds_and_service_active_guard(self):
+        gui = self.make_gui()
+        before = len(gui._bind_items)
+        with mock.patch.object(self.appmod, "list_interfaces",
+                               return_value=fake_interfaces() + [
+                                   NetIf("无线", "10.0.0.9", 4, "wifi", True, False)]):
+            gui._refresh_binds()
+        self.assertEqual(len(gui._bind_items), before + 1)
+        self.assertIn("网卡列表已刷新：3 个地址", self.log_text(gui))
+        self.fake.snap = make_snap(busy=True, running=True)
+        with mock.patch.object(self.appmod, "list_interfaces") as lied:
+            gui._refresh_binds()
+            lied.assert_not_called()
+
+    def test_error_and_confirm_hooks(self):
+        gui = self.make_gui()
+        with mock.patch.object(self.appmod.messagebox, "askyesno",
+                               return_value=True) as ask, \
+                mock.patch.object(self.appmod.messagebox, "showerror") as err:
+            hooks = gui._hooks()
+            self.assertIsInstance(hooks, Hooks)
+            self.assertTrue(hooks.confirm("t", "m", "ok", False))
+            ask.assert_called_once()
+            hooks.error("标题", "内容")
+            err.assert_called_once_with("标题", "内容", parent=gui)
+
+
+@unittest.skipUnless(TK_AVAILABLE, "当前环境无法创建隐藏 Tk")
+class ActionsTest(AppTestBase):
+    def test_start_sets_pending_state(self):
+        gui = self.make_gui(saved={
+            "share_path": self.share, "port": 5123, "binds": ["127.0.0.1"]})
+        gui._start()
+        self.assertEqual(len(self.fake.start_calls), 1)
+        cfg, labels, port_error, _hooks = self.fake.start_calls[0]
+        self.assertEqual(cfg.share_path, self.share)
+        self.assertEqual(cfg.port, 5123)
+        self.assertEqual(labels["127.0.0.1"], "仅本机")
+        self.assertEqual(port_error, "")
+        self.assertEqual(gui.v_status.get(), "启动中…")
+        self.assertEqual(str(gui.btn_start.cget("state")), "disabled")
+        self.assertEqual(str(gui.btn_stop.cget("state")), "disabled")
+
+    def test_start_rejected_does_not_set_pending(self):
+        gui = self.make_gui()
+        self.fake.start_result = False
+        gui._start()
+        self.assertFalse(gui._pending_start)
+        self.assertEqual(gui.v_status.get(), "未启动")
+
+    def test_stop_sets_pending_and_clears_on_events(self):
+        gui = self.make_gui(saved={
+            "share_path": self.share, "port": 5123, "binds": ["127.0.0.1"]})
+        view = InstanceView(
+            bind="127.0.0.1", label="仅本机", url="http://127.0.0.1:5123/",
+            port=5123, status=InstanceStatus.RUNNING, status_text="运行中",
+            detail="", degraded=False)
+        self.fake.snap = make_snap(
+            status=ServiceStatus.RUNNING, status_text="运行中", level=Level.RUN,
+            running=True, busy=True, states=(view,),
+            running_urls=(view.url,))
+        gui._render()
+        gui._stop()
+        self.assertEqual(self.fake.stop_calls, 1)
+        self.assertEqual(gui.v_status.get(), "停止中…")
+        self.assertEqual(str(gui.btn_stop.cget("state")), "disabled")
+        # 工作线程确认停止中后，界面保持停止中；完成后恢复空闲
+        self.fake.events = [StateChanged("stopping")]
+        self.fake.snap = make_snap(
+            status=ServiceStatus.STOPPING, status_text="停止中…",
+            level=Level.WARN, stopping=True, busy=True,
+            running=True, states=(view,), running_urls=(view.url,))
+        gui._drain_queues()
+        self.assertFalse(gui._pending_stop)
+        self.assertEqual(gui.v_status.get(), "停止中…")
+        self.fake.events = [Stopped("stopped"), StateChanged("stopped")]
+        self.fake.snap = make_snap()
+        gui._drain_queues()
+        self.assertEqual(gui.v_status.get(), "未启动")
+        self.assertEqual(str(gui.btn_start.cget("state")), "normal")
+
+    def test_stop_rejected_keeps_state(self):
+        gui = self.make_gui()
+        self.fake.stop_result = False
+        gui._stop()
+        self.assertFalse(gui._pending_stop)
+        self.assertEqual(gui.v_status.get(), "未启动")
+
+    def test_drain_queues_handles_logs_start_finished_and_errors(self):
+        gui = self.make_gui()
+        self.fake.snap = make_snap(
+            status=ServiceStatus.RUNNING, status_text="运行中", level=Level.RUN,
+            running=True, busy=True)
+        self.fake.events = [
+            Log("第一行"),
+            StateChanged("starting"),
+            StartFinished("已启动"),
+        ]
+        gui._pending_start = True
+        gui._drain_queues()
+        self.assertFalse(gui._pending_start)
+        self.assertIn("第一行", self.log_text(gui))
+        self.assertEqual(len(self.save_calls), 1)
+        with mock.patch.object(self.appmod.messagebox, "showerror") as err:
+            self.fake.events = [ErrorOccurred("缺少 dufs", "详情")]
+            gui._drain_queues()
+            err.assert_called_once_with("缺少 dufs", "详情", parent=gui)
+
+    def test_drain_queues_stops_when_closing(self):
+        gui = self.make_gui()
+        gui._closing = True
+        self.fake.events = [Log("不应写入")]
+        gui._drain_queues()
+        self.assertNotIn("不应写入", self.log_text(gui))
+
+    def test_copy_and_open_url(self):
+        gui = self.make_gui(saved={
+            "share_path": self.share, "port": 5123, "binds": ["127.0.0.1"]})
+        url = "http://127.0.0.1:5123/"
+        gui._copy_url()             # 未选中时静默返回
+        view = InstanceView(
+            bind="127.0.0.1", label="仅本机", url=url, port=5123,
+            status=InstanceStatus.RUNNING, status_text="运行中",
+            detail="", degraded=False)
+        self.fake.snap = make_snap(
+            status=ServiceStatus.RUNNING, status_text="运行中", running=True,
+            busy=True, states=(view,), running_urls=(url,))
+        gui._render()
+        gui.lb_urls.selection_set(0)
+        gui._copy_url()
+        self.assertEqual(gui.clipboard_get(), url)
+        self.assertIn(f"已复制：{url}", self.log_text(gui))
+        with mock.patch.object(self.appmod.webbrowser, "open") as opened:
+            gui._open_url()
+            opened.assert_called_once_with(url)
+        self.fake.snap = make_snap()
+        gui._render()
+        gui.lb_urls.selection_set(0)
+        with mock.patch.object(self.appmod.messagebox, "showinfo") as info:
+            gui._open_url()
+            info.assert_called_once()
+        self.assertIn("服务未运行，请先开启共享", self.log_text(gui))
+
+    def test_browse_and_pick_buttons_update_vars(self):
+        gui = self.make_gui()
+        with mock.patch.object(self.appmod.filedialog, "askdirectory",
+                               return_value=self.share):
+            gui._browse_dir()
+        self.assertEqual(gui.v_path.get(), self.share)
+        with mock.patch.object(self.appmod.filedialog, "askopenfilename",
+                               return_value="D:/picked.ico"):
+            gui._pick_favicon()
+            gui._pick_cert()
+            gui._pick_key()
+        self.assertEqual(gui.v_favicon_path.get(), "D:/picked.ico")
+        self.assertEqual(gui.v_cert.get(), "D:/picked.ico")
+        self.assertEqual(gui.v_key.get(), "D:/picked.ico")
+        with mock.patch.object(self.appmod.filedialog, "asksaveasfilename",
+                               return_value="D:/access.log"):
+            gui._pick_log()
+        self.assertEqual(gui.v_logpath.get(), "D:/access.log")
+        with mock.patch.object(self.appmod.filedialog, "askdirectory",
+                               return_value="D:/skin"), \
+                mock.patch.object(self.appmod.dufsbin, "validate_assets_dir",
+                                  return_value=(True, "")):
+            gui._pick_assets()
+        self.assertEqual(gui.v_assets_dir.get(), "D:/skin")
+        with mock.patch.object(self.appmod.filedialog, "askdirectory",
+                               return_value="D:/bad"), \
+                mock.patch.object(self.appmod.dufsbin, "validate_assets_dir",
+                                  return_value=(False, "缺少 index.html")), \
+                mock.patch.object(self.appmod.messagebox, "showerror") as err:
+            gui._pick_assets()
+            err.assert_called_once()
+        self.assertEqual(gui.v_assets_dir.get(), "D:/skin")
+        with mock.patch.object(self.appmod.filedialog, "askopenfilename",
+                               return_value="D:/dufs.exe"):
+            gui._pick_dufs()
+        self.assertEqual(self.fake.adopt_calls, ["D:/dufs.exe"])
+        with mock.patch.object(self.appmod.filedialog, "askopenfilename",
+                               return_value=""):
+            gui._pick_dufs()
+        self.assertEqual(self.fake.adopt_calls, ["D:/dufs.exe"])
+        with mock.patch.object(self.appmod.filedialog, "askopenfilename",
+                               return_value=""):
+            self.assertEqual(gui._choose_dufs_path(), "")
+
+    def test_check_port_all_branches(self):
+        gui = self.make_gui(saved={
+            "share_path": self.share, "port": 5123, "binds": ["127.0.0.1"]})
+        gui.v_port.set("bad")
+        with mock.patch.object(self.appmod.messagebox, "showwarning") as warn:
+            gui._check_port()
+            warn.assert_called_once()
+        gui.v_port.set("5123")
+        gui._set_bind_selection([])
+        with mock.patch.object(self.appmod.messagebox, "showwarning") as warn:
+            gui._check_port()
+            self.assertIn("请先勾选", warn.call_args[0][1])
+        gui._set_bind_selection(["127.0.0.1"])
+        with mock.patch.object(self.appmod, "port_in_use", return_value=False), \
+                mock.patch.object(self.appmod.messagebox, "showinfo") as info:
+            gui._check_port()
+            info.assert_called_once()
+        with mock.patch.object(self.appmod, "port_in_use", return_value=True), \
+                mock.patch.object(self.appmod, "find_free_port", return_value=5999), \
+                mock.patch.object(self.appmod.messagebox, "askyesno",
+                                  return_value=True):
+            gui._check_port()
+        self.assertEqual(gui.v_port.get(), "5999")
+        self.assertIn("端口 5123 被占用，已切换到 5999", self.log_text(gui))
+
+    def test_savelog_change_sets_default_path(self):
+        gui = self.make_gui()
+        self.assertEqual(gui.v_logpath.get(), "")
+        gui.v_savelog.set(True)
+        gui._on_savelog_change()
+        self.assertTrue(gui.v_logpath.get().endswith("dufs-access.log"))
+
+    def test_open_share_dir_actions(self):
+        gui = self.make_gui()
+        with mock.patch.object(self.appmod.messagebox, "showinfo") as info:
+            gui._open_share_dir()
+            info.assert_called_once()
+        gui.v_path.set(str(Path(self.share) / "missing"))
+        with mock.patch.object(self.appmod.messagebox, "showwarning") as warn:
+            gui._open_share_dir()
+            warn.assert_called_once()
+            self.assertIn("共享目录不存在", self.log_text(gui))
+        f = Path(self.share) / "a.txt"
+        f.write_text("x", encoding="utf-8")
+        gui.v_path.set(str(f))
+        with mock.patch.object(self.appmod.subprocess, "Popen") as popen:
+            gui._open_share_dir()
+            popen.assert_called_once()
+        self.assertIn("已在资源管理器打开", self.log_text(gui))
+        gui.v_path.set(self.share)
+        with mock.patch.object(self.appmod.subprocess, "Popen",
+                               side_effect=OSError("无法打开")), \
+                mock.patch.object(self.appmod.messagebox, "showerror") as err:
+            gui.v_path.set(str(f))
+            gui._open_share_dir()
+            err.assert_called_once()
+
+    def test_save_config_success_and_failure(self):
+        gui = self.make_gui(saved={
+            "share_path": self.share, "port": 5123, "binds": ["127.0.0.1"]})
+        gui._save()
+        self.assertEqual(len(self.save_calls), 1)
+        self.assertEqual(self.save_calls[0].current_config["port"], 5123)
+        self._stack.enter_context(mock.patch.object(
+            self.appmod, "save_config", side_effect=OSError("磁盘满")))
+        gui._save()
+        self.assertIn("配置保存失败：磁盘满", self.log_text(gui))
+
+
+@unittest.skipUnless(TK_AVAILABLE, "当前环境无法创建隐藏 Tk")
+class LogAndCloseTest(AppTestBase):
+    def test_log_trim_clear_and_export(self):
+        gui = self.make_gui()
+        gui._clear_log()
+        gui._append_logs([f"smoke {i}" for i in range(2300)])
+        lines = int(gui.log_text.index("end-1c").split(".")[0])
+        self.assertGreater(lines, 0)
+        self.assertLessEqual(lines, self.appmod.MAX_LOG_LINES + 1)
+        out = Path(self.share) / "export.log"
+        with mock.patch.object(self.appmod.filedialog, "asksaveasfilename",
+                               return_value=str(out)):
+            gui._export_log()
+        self.assertIn("smoke 2299", out.read_text(encoding="utf-8"))
+        self.assertIn("日志已导出", self.log_text(gui))
+        with mock.patch.object(self.appmod.filedialog, "asksaveasfilename",
+                               return_value=""):
+            gui._export_log()
+        with mock.patch.object(self.appmod.filedialog, "asksaveasfilename",
+                               return_value=str(out)), \
+                mock.patch.object(Path, "write_text", side_effect=OSError("拒绝")), \
+                mock.patch.object(self.appmod.messagebox, "showerror") as err:
+            gui._export_log()
+            err.assert_called_once()
+            self.assertIn("日志导出失败：拒绝", self.log_text(gui))
+        gui._clear_log()
+        self.assertEqual(gui.log_text.get("1.0", "end").strip(), "")
+        self.assertEqual(gui._log_lines, 0)
+
+    def test_log_does_not_yank_scroll_when_viewing_history(self):
+        gui = self.make_gui()
+        gui._clear_log()
+        gui._append_logs([f"line {i}" for i in range(200)])
+        with mock.patch.object(gui, "_log_at_bottom", return_value=False), \
+                mock.patch.object(gui, "_scroll_log_soon") as scroll:
+            gui._log("新日志不应把上翻的视图拽到底部")
+            scroll.assert_not_called()
+        with mock.patch.object(gui, "_log_at_bottom", return_value=True), \
+                mock.patch.object(gui, "_scroll_log_soon") as scroll:
+            gui._log("在底部时跟随新日志")
+            scroll.assert_called_once()
+
+    def test_close_idle_sends_shutdown_and_saves(self):
+        gui = self.make_gui()
+        gui.on_close()
+        self.assertTrue(gui._closing)
+        self.assertEqual(self.fake.shutdown_calls, 1)
+        self.assertEqual(len(self.save_calls), 1)
+
+    def test_close_busy_asks_and_cancel_keeps_window(self):
+        gui = self.make_gui()
+        self.fake.snap = make_snap(
+            status=ServiceStatus.RUNNING, status_text="运行中", running=True,
+            busy=True)
+        gui._render()
+        with mock.patch.object(self.appmod.messagebox, "askyesno",
+                               return_value=False) as ask:
+            gui.on_close()
+            ask.assert_called_once()
+        self.assertFalse(gui._closing)
+        self.assertEqual(self.fake.shutdown_calls, 0)
+        self.assertTrue(gui.winfo_exists())
+        with mock.patch.object(self.appmod.messagebox, "askyesno",
+                               return_value=True):
+            gui.on_close()
+        self.assertEqual(self.fake.shutdown_calls, 1)
+
+    def test_close_pending_start_asks(self):
+        gui = self.make_gui()
+        gui._pending_start = True
+        with mock.patch.object(self.appmod.messagebox, "askyesno",
+                               return_value=False) as ask:
+            gui.on_close()
+            ask.assert_called_once()
+
+    def test_report_callback_exception_writes_crashlog_and_shows_error(self):
+        gui = self.make_gui()
+        try:
+            raise ValueError("界面炸了")
+        except ValueError:
+            exc, val, tb = sys.exc_info()
+        with mock.patch("core.crashlog.write_report",
+                        return_value="C:/crash.log") as report, \
+                mock.patch.object(self.appmod.messagebox, "showerror") as err:
+            gui.report_callback_exception(exc, val, tb)
+            report.assert_called_once()
+            err.assert_called_once()
+        self.assertIn("界面出错：界面炸了", self.log_text(gui))
+
+    def test_text_scroll_helpers_and_log_at_bottom(self):
+        gui = self.make_gui()
+        gui._clear_log()
+        gui.update()
+        with mock.patch.object(gui.log_text, "yview", return_value=(0.0, 1.0)):
+            self.assertTrue(gui._log_at_bottom())
+        with mock.patch.object(gui.log_text, "yview", return_value=(0.0, 0.5)):
+            self.assertFalse(gui._log_at_bottom())
+        gui._scroll_log_end()
+        self.assertFalse(gui._log_scroll_pending)
+        gui._scroll_log_soon()
+        self.assertTrue(gui._log_scroll_pending)
+        gui._scroll_log_soon()      # 已排队时不重复排
+        self.assertTrue(gui._log_scroll_pending)
+        gui._scroll_log_end()
+        self.assertFalse(gui._log_scroll_pending)
+        self.assertEqual(gui._append_logs([]), None)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

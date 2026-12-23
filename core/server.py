@@ -105,14 +105,19 @@ class _WinJob:
             kernel32.CloseHandle(proc_handle)
 
     def close(self) -> None:
-        if not self._handle:
+        handle, self._handle = self._handle, None
+        if not handle:
             return
         try:
             import ctypes
-            ctypes.windll.kernel32.CloseHandle(self._handle)
+            from ctypes import wintypes
+            kernel32 = ctypes.windll.kernel32
+            # 64 位下句柄不能按默认 int 传递，close 也要显式声明
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.restype = wintypes.BOOL
+            kernel32.CloseHandle(handle)
         except Exception:  # noqa: BLE001
             pass
-        self._handle = None
 
 
 if os.name != "nt":
