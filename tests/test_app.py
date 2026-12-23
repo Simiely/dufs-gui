@@ -622,11 +622,8 @@ class ActionsTest(AppTestBase):
         for name in ("v_hidden", "v_render", "v_savelog", "v_logpath",
                      "_on_savelog_change", "_pick_log"):
             self.assertFalse(hasattr(gui, name), f"应已移除 {name}")
-        gui._open_advanced()
-        self.addCleanup(lambda: gui.btn_adv_close.invoke()
-                        if gui.btn_adv_close is not None else None)
-        self.assertTrue(True, "高级设置可正常打开")
-        gui.btn_adv_close.invoke()
+        self.assertFalse(hasattr(gui, "cmb_profile"))
+        self.assertFalse(hasattr(gui, "v_profile"))
 
     def test_open_share_dir_actions(self):
         gui = self.make_gui()
