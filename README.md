@@ -19,7 +19,7 @@
 
 | 场景 | 怎么做 |
 |---|---|
-| 已有构建产物 | 双击 `dist\DufsGui-v<版本>.exe` |
+| 已有构建产物 | 双击 `dist\DufsGui.exe`（onedir 为 `dist\DufsGui\DufsGui.exe`） |
 | 从源码构建 | 双击 `build.bat`：取 dufs → 打包 → `--selftest` → 生成校验和 |
 | 只想看界面 | `python tools\fetch_dufs.py` → `python main.py` |
 
@@ -60,8 +60,8 @@
 
 ## 版本
 
-当前 **v1.8.16**。版本号唯一定义在 [`core/__init__.py`](core/__init__.py)，打包产物名
-（`dist\DufsGui-v<版本>.exe`）与构建信息从它派生。GUI 窗口标题固定「Dufs GUI」，
+当前 **v1.8.17**。版本号唯一定义在 [`core/__init__.py`](core/__init__.py)，窗口标题
+（`Dufs GUI v<版本>`）、Windows 文件版本资源与构建信息从它派生；**程序名固定 `DufsGui.exe`，不带版本**。
 浏览器标签页标题在高级设置「网页外观」里配置。
 
 ## 文档

@@ -25,7 +25,7 @@ related: []
 4. **核心逻辑单测优先**：`tests/test_core.py`、`test_service.py`、`test_downloads.py`、`test_config_migration.py` 等不依赖 Tk 的用例覆盖状态机、取消、事件总线、访问日志解析和旧配置兼容；先跑定向测试再跑 `python -m unittest discover -s tests`。
 5. **真实外部链路探针**：涉及 dufs 时用 `bin/dufs.exe` 临时目录 + `Service` 或直连 `http.client` 发真实 `GET`/`PUT`/`PATCH`/`?zip`/目录页请求，观察真实 stdout 访问日志时序后再实现解析规则；不要凭文档猜日志格式。
 6. **冷进程性能对比**：用子进程多次冷启动测量窗口构建/控件构建/弹窗打开耗时，报告中位数与样本数，不给单次数字；对比带旧实现或极简基线时把脚本与原始结果留在工作区，不冒充线上数据。
-7. **打包产物自检**：PyInstaller 单文件构建后运行 `DufsGui-vX.exe --selftest`，生成 `BUILD-INFO.txt` 与 `SHA256SUMS`；确认测试/检查与 `git status` 干净后再交付。
+7. **打包产物自检**：PyInstaller 单文件构建后运行 `DufsGui.exe --selftest`，生成 `BUILD-INFO.txt` 与 `SHA256SUMS`；确认测试/检查与 `git status` 干净后再交付。
 8. **如实收尾**：把可复现的残留风险写明（未启动可见 GUI 的像素观感/配色、真实滚轮键盘手感、dufs 上游限制等），给出用户自测清单；发现问题先按严重度分级修复，再回归全量门禁。
 
 ## 验证
@@ -33,7 +33,7 @@ related: []
 - `python -m unittest discover -s tests`：当前基线 300 项通过（skipped=1）。
 - `python -m pyflakes app.py ui core tests tools/gui_smoke.py`：0 告警。
 - `python tools/repo-kit/check_repo.py --root .`、`python tools/repo-kit/generate.py --root . --check`、`pwsh tools/update-repo-kit.ps1 -Check` 全 PASS。
-- 冻结 exe：`dist/DufsGui-v1.8.13.exe --selftest` 退出码 0（版本随发布更新）。
+- 冻结 exe：`dist/DufsGui.exe --selftest` 退出码 0（版本随发布更新）。
 
 ## 失败恢复与边界
 

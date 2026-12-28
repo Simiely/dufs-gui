@@ -1,7 +1,17 @@
 # CHANGELOG
 
 本项目版本格式：`主版本.次版本.修订`，按版本倒序分节。
-版本号唯一定义在 [`core/__init__.py`](core/__init__.py) 的 `APP_VERSION`，界面标题与打包产物名均从它派生，不要在多处改。
+版本号唯一定义在 [`core/__init__.py`](core/__init__.py) 的 `APP_VERSION`，窗口标题、文件版本资源与构建信息均从它派生；程序名固定 `DufsGui.exe` 不带版本，不要在多处改。
+
+## [1.8.17] - 2026-12-28
+
+- **程序名去版本**：打包产物固定为 `DufsGui.exe`（onedir 为 `dist\DufsGui\DufsGui.exe` + `_internal`，
+  调试版 `DufsGui-debug.exe`），不再把版本号拼进程序名/目录名；CI 与本地产物查找同步改为 `DufsGui*.exe`。
+- **标题栏显示版本**：主窗口标题改为 `Dufs GUI v<APP_VERSION>`，版本在窗口最上方直接可见。
+- **在线更新文件名迁移**：替换脚本按新包内 exe 文件名落位（`$Exe`），旧运行路径单独作为 `$OldExe` 备份/回滚；
+  老版本 `DufsGui-v<旧版本>.exe` 在线更新到新包后自动收敛为 `DufsGui.exe`；新增迁移用例。
+- **文档/验证**：同步 README、使用指南、打包与供应链、在线更新记录、走查技能与 AGENTS 模板中的产物名与标题说明；
+  全量 331 项测试通过（skipped=1），pyflakes 0，仓库检查通过。
 
 ## [1.8.16] - 2026-12-28
 

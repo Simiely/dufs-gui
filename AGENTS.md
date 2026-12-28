@@ -1,6 +1,6 @@
 # AGENTS.md · dufs-gui 项目规则
 
-> 📌 **文档基线**：2026-12-28 —— 并发测试竞态修复、工作线程事件唤醒、Tcl/Tk 数据裁剪、运行中增量调整网卡（v1.8.16）
+> 📌 **文档基线**：2026-12-28 —— 程序名去版本、标题栏显示版本、在线更新文件名迁移（v1.8.17）
 > 更新文档/代码后请更新此行（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 >
 > 本文件由 `tools/repo-kit/generate.py` 从 [`schema/agents.template.md`](schema/agents.template.md)
@@ -85,14 +85,17 @@
 
 ## 版本管理
 
-版本号**唯一定义在 `core/__init__.py` 的 `APP_VERSION`**，界面标题与打包产物名从它派生。
-**改版本只改这一处**；文档里不要写死具体版本号（用 `dist\DufsGui-v<版本>.exe` 这类占位写法）。
+版本号**唯一定义在 `core/__init__.py` 的 `APP_VERSION`**，窗口标题（`Dufs GUI v<版本>`）、
+Windows 文件版本资源与构建信息从它派生。**改版本只改这一处**；文档里不要写死具体版本号
+（统一用 `v<版本>` 占位，当前值只放 README「版本」一节）。
+**程序名固定 `DufsGui.exe`，不带版本号**（onedir 为 `dist\DufsGui\DufsGui.exe` + `_internal`，
+调试版 `DufsGui-debug.exe`），版本只在窗口最上方标题栏与文件版本资源里展示。
 
 ## 常用命令
 
 ```bat
 python -m pip install -r requirements.txt   :: 构建依赖（PyInstaller 6.22.3）
-build.bat              :: 打正式单文件 exe（dist\DufsGui-v<版本>.exe）
+build.bat              :: 打正式单文件 exe（dist\DufsGui.exe）
 build_debug.bat        :: 诊断版：环境体检 + 控制台 + 抓输出
 run_debug.bat          :: 只运行已有 exe 并抓取全部输出
 python main.py         :: 源码直接跑
