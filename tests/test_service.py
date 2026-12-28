@@ -894,6 +894,8 @@ class ConcurrencyTest(ServiceTestBase):
             self.assertTrue(wait_until(
                 lambda: h.svc.snapshot().starting or h.svc.snapshot().running,
                 2.0))
+            self.assertTrue(wait_until(lambda: bool(h.manager.start_thread), 2.0),
+                            "启动命令应已进入 manager.start")
             threads.add(h.manager.start_thread)
             h.svc.request_stop()
             self.assertTrue(wait_until(
