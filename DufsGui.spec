@@ -3,7 +3,7 @@
 
 两种模式（由环境变量 DUFS_GUI_MODE 控制）：
     onefile（默认）→ 单个 DufsGui.exe
-    onedir         → dist\\DufsGui\\ 目录，启动更快、杀软误报更低
+    onedir         → dist\\DufsGui\\ 目录（DufsGui.exe + _internal），启动更快、杀软误报更低
 
 可选开关：
     DUFS_GUI_CONSOLE=1    控制台版（诊断闪退用，产物名带 -debug）
@@ -43,7 +43,8 @@ def _read_version() -> str:
 
 
 VER = _read_version()
-NAME = f"DufsGui-v{VER}" + ("-debug" if DEBUG else "")
+# 程序名固定不带版本：版本显示在主窗口标题栏与 Windows 文件版本资源里
+NAME = "DufsGui" + ("-debug" if DEBUG else "")
 
 
 def _version_info():

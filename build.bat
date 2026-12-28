@@ -7,7 +7,7 @@ echo %CMDCMDLINE% | find /i "%~nx0" >nul && set "DBLCLK=1"
 
 echo ============================================
 echo   Dufs GUI - one-click build
-echo   Output: a single dist\DufsGui-vX.Y.Z.exe
+echo   Output: a single dist\DufsGui.exe
 echo ============================================
 echo.
 

@@ -119,7 +119,7 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
         timing.mark("tk_root")
         self.app_cfg: AppConfig = load_config()
         timing.mark("config_loaded")
-        self.title("Dufs GUI")
+        self.title(f"Dufs GUI v{APP_VERSION}")
         self.minsize(960, 720)
         self.geometry("960x720")
         try:

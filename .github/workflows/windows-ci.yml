@@ -51,7 +51,9 @@ jobs:
         # 兜底：真挂住时 6 分钟内失败，不白烧 runner 额度
         timeout-minutes: 6
         run: |
-          $exe = Get-ChildItem dist -Filter "DufsGui-*.exe" | Select-Object -First 1
+          $exe = Get-ChildItem dist -Filter "DufsGui*.exe" |
+                 Where-Object { $_.Name -notlike "*-debug.exe" } |
+                 Select-Object -First 1
           if (-not $exe) { throw "dist/ 下没有 DufsGui*.exe" }
           if ($exe.Length -le 0) { throw "产物为空文件" }
           Write-Host "exe: $($exe.FullName) ($($exe.Length) bytes)"

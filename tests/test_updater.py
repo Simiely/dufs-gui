@@ -207,6 +207,26 @@ class ApplyAndReleaseTest(unittest.TestCase):
             self.assertIn("4321", script)
             self.assertIn("1.8.15", script)
 
+    def test_build_apply_script_targets_staged_exe_name(self):
+        with tempfile.TemporaryDirectory() as td:
+            staging = os.path.join(td, "staging")
+            os.makedirs(staging)
+            exe_stage = os.path.join(staging, "DufsGui.exe")
+            Path(exe_stage).write_bytes(b"new")
+            app_dir = os.path.join(td, "app")
+            os.makedirs(app_dir)
+            exe_current = os.path.join(app_dir, "DufsGui-v1.8.16.exe")
+            Path(exe_current).write_bytes(b"old")
+            script = updater.build_apply_script(
+                app_dir, staging, 123, "1.8.17", exe_path=exe_current,
+                staging_exe=exe_stage)
+            target = os.path.join(app_dir, "DufsGui.exe")
+            self.assertNotIn("__OLD_EXE__", script)
+            self.assertIn(f"$Exe = '{target}'", script)
+            self.assertIn(f"$OldExe = '{exe_current}'", script)
+            self.assertIn("Rename-Item -LiteralPath $OldExe -NewName $ExeOldName",
+                          script)
+
     def test_apply_script_replaces_pid_and_launches_hidden(self):
         with tempfile.TemporaryDirectory() as td:
             staging = os.path.join(td, "staging")

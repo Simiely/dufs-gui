@@ -27,6 +27,7 @@ def _tk_available() -> bool:
 
 TK_AVAILABLE = _tk_available()
 
+from core import APP_VERSION  # noqa: E402
 from core.config import AppConfig, ServerConfig  # noqa: E402
 from core.events import (ErrorOccurred, Log, StartFinished,  # noqa: E402
                          StateChanged, Stopped)
@@ -150,6 +151,10 @@ class AppTestBase(unittest.TestCase):
 
 @unittest.skipUnless(TK_AVAILABLE, "当前环境无法创建隐藏 Tk")
 class LayoutAndRenderTest(AppTestBase):
+    def test_window_title_shows_version(self):
+        gui = self.make_gui()
+        self.assertEqual(gui.title(), f"Dufs GUI v{APP_VERSION}")
+
     def test_layout_structure_matches_old_two_column_design(self):
         gui = self.make_gui()
         self.assertEqual(tuple(gui.minsize()), (960, 720))

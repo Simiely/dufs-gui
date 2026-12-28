@@ -9,7 +9,7 @@ set "EXE="
 
 echo ============================================
 echo   Dufs GUI - diagnostic build (ONE FILE)
-echo   Output: a single dist\DufsGui-vX.Y.Z-debug.exe
+echo   Output: a single dist\DufsGui-debug.exe
 echo   Console is kept ON so errors stay visible
 echo ============================================
 echo.

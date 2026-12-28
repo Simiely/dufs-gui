@@ -295,15 +295,15 @@ _APPLY_SCRIPT = r"""# 由 DufsGui 生成（每次更新重写）
 $ErrorActionPreference = 'Stop'
 $AppDir = __APP_DIR__
 $Exe = __EXE__
-$ExeName = [System.IO.Path]::GetFileName($Exe)
+$OldExe = __OLD_EXE__
 $Staging = __STAGING__
 $StagingExe = __STAGING_EXE__
 $Version = __VERSION__
 $Internal = Join-Path $AppDir '_internal'
 $NewInternal = Join-Path $Staging '_internal'
 $HasInternal = Test-Path -LiteralPath $NewInternal
-$ExeOld = $Exe + '.old'
-$ExeOldName = $ExeName + '.old'
+$ExeOld = $OldExe + '.old'
+$OldExeName = [System.IO.Path]::GetFileName($OldExe)
 $InternalOld = Join-Path $AppDir '_internal.old'
 $LogDir = Join-Path $AppDir 'update'
 $LogFile = Join-Path $LogDir 'apply.log'
@@ -335,10 +335,10 @@ function Restore-Old {
         $script:newInternalPlaced = $false
     }
     if (Test-Path -LiteralPath $ExeOld) {
-        if (Test-Path -LiteralPath $Exe) {
-            Remove-Item -LiteralPath $Exe -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $OldExe) {
+            Remove-Item -LiteralPath $OldExe -Force -ErrorAction SilentlyContinue
         }
-        Rename-Item -LiteralPath $ExeOld -NewName $ExeName
+        Rename-Item -LiteralPath $ExeOld -NewName $OldExeName
     }
 }
 
@@ -367,7 +367,7 @@ $deadline = (Get-Date).AddSeconds(15)
 while ($true) {
     try {
         $fs = [System.IO.File]::Open(
-            $Exe, [System.IO.FileMode]::Open,
+            $OldExe, [System.IO.FileMode]::Open,
             [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
         $fs.Close()
         break
@@ -396,7 +396,7 @@ try {
         Move-Item -LiteralPath $NewInternal -Destination $Internal
         $script:newInternalPlaced = $true
     }
-    Rename-Item -LiteralPath $Exe -NewName $ExeOldName
+    Rename-Item -LiteralPath $OldExe -NewName $ExeOldName
     Move-Item -LiteralPath $StagingExe -Destination $Exe
     $script:newExePlaced = $true
 } catch {
@@ -446,10 +446,13 @@ def build_apply_script(app_dir: str, staging: str, pid: int,
                        version: str, exe_path: str | None = None,
                        staging_exe: str | None = None) -> str:
     """生成替换脚本正文（纯字符串，便于单测逐行断言）。"""
-    exe = exe_path or os.path.abspath(sys.executable)
+    old_exe = os.path.abspath(exe_path or sys.executable)
     stage_exe = staging_exe or find_staging_exe(staging)
+    # 安装后的文件名跟随更新包内的 exe 名：老版本带版本的 exe 升级后自动收敛为 DufsGui.exe
+    exe = os.path.join(app_dir, os.path.basename(stage_exe))
     text = _APPLY_SCRIPT.replace("__APP_DIR__", _psq(app_dir))
     text = text.replace("__EXE__", _psq(exe))
+    text = text.replace("__OLD_EXE__", _psq(old_exe))
     text = text.replace("__STAGING__", _psq(staging))
     text = text.replace("__STAGING_EXE__", _psq(stage_exe))
     text = text.replace("__VERSION__", _psq(version))
