@@ -1,6 +1,6 @@
 # AGENTS.md · dufs-gui 项目规则
 
-> 📌 **文档基线**：2026-12-28 —— 并发测试竞态修复、工作线程事件唤醒、Tcl/Tk 数据裁剪（v1.8.16）
+> 📌 **文档基线**：2026-12-28 —— 并发测试竞态修复、工作线程事件唤醒、Tcl/Tk 数据裁剪、运行中增量调整网卡（v1.8.16）
 > 更新文档/代码后请更新此行（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 >
 > 本文件由 `tools/repo-kit/generate.py` 从 [`schema/agents.template.md`](schema/agents.template.md)
@@ -46,7 +46,8 @@
    事件泵轮询必须 `finally` 自续订、单事件异常隔离（见 [队列轮询异常坑](docs/问题记录/问题：队列轮询里的异常让界面永久停摆.md)）；
    列表行级事件绑定见 [滚轮/方向键坑](docs/问题记录/问题：滚动弹窗的行控件漏绑滚轮与方向键.md)。
 10. **不要把多地址改回单进程 `-b a,b`**。任一地址端口被占会让整进程失败；现方案是每地址一个进程 +
-    同一 Job Object，实现单地址失败隔离。
+    同一 Job Object，实现单地址失败隔离。运行中调整网卡走 `Service.request_rebind` 增量增删差异地址
+    （`InstanceManager.add_binds` / `remove_binds`），不要退化成全量停止再启动，避免中断未变化地址的连接。
 11. **网卡排序只改 `core/netif.py`**。顺序：物理 IPv4（有线优先、私有网段优先）→ 其他 IPv4 →
     IPv6 → 不可用 → `0.0.0.0` → 回环（永远最后）。
 12. **网页标题/favicon 只能改运行时副本**。`assets/` 由 `tools/fetch_skin.py` 覆盖生成，直接改会被冲掉；
