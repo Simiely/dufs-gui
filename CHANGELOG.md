@@ -3,6 +3,20 @@
 本项目版本格式：`主版本.次版本.修订`，按版本倒序分节。
 版本号唯一定义在 [`core/__init__.py`](core/__init__.py) 的 `APP_VERSION`，界面标题与打包产物名均从它派生，不要在多处改。
 
+## [1.8.16] - 2026-12-28
+
+- **测试基线修复**：修复 `ConcurrencyTest.test_start_stop_cycles_only_mutate_on_worker_thread` 的测试自身竞态
+  （取消早于 `manager.start` 时记录空线程名），改为等待 `manager.start` 进入后再停止，单跑与全量稳定通过。
+- **运行期事件唤醒**：`EventBus.log` 入队即 `Event.set` 唤醒工作线程，`Service` 主循环改为先清标记再处理队列，
+  空闲等待上限由 30ms 轮询改为 250ms 兜底（命令/控制事件/日志均为事件驱动）。实测工作线程入队处理次数
+  194 → 22 次/6s、`_drain_inbound` 耗时 4.66 → 0.65 ms/6s，日志转发不再等轮询；新增 2 项回归用例。
+- **Tcl/Tk 数据裁剪**：新增 `tools/tk_trim.py`，`DufsGui.spec` 在 `Analysis` 后裁剪 tzdata、非中英文消息目录、
+  非核心编码与 `tcl8/8.4`、`tcltest`；数据文件 926 → 101 个（4.09 → 1.60 MB），按 v1.8.15 部署包测算
+  onedir 文件数 1003 → 178；用其真实 Tcl/Tk 数据做隐藏 Tk 冒烟（中文输入/读取、cp936 往返、窗口初始化、
+  msgcat 中文）通过；新增 4 项单测。
+- **文档/验证**：同步 README、使用指南、知识总结、打包与供应链、DEVELOPMENT 中 onedir 发布形态、CI Python 3.12
+  与裁剪规则；全量 322 项测试通过（skipped=1），pyflakes 0，仓库检查通过。未执行 PyInstaller 打包（由用户自行构建）。
+
 ## [1.8.15] - 2026-12-23
 
 - **修复 v1.8.14 发布包**：GitHub release 用 Python 3.14 最新版（Tk 9.0）构建的 onedir 包缺少

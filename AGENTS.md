@@ -1,6 +1,6 @@
 # AGENTS.md · dufs-gui 项目规则
 
-> 📌 **文档基线**：2026-12-23 —— 下载/上传完成日志、日志降噪、方案/技能归档、在线更新与 Tk 数据自检硬门禁（v1.8.15）
+> 📌 **文档基线**：2026-12-28 —— 并发测试竞态修复、工作线程事件唤醒、Tcl/Tk 数据裁剪（v1.8.16）
 > 更新文档/代码后请更新此行（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 >
 > 本文件由 `tools/repo-kit/generate.py` 从 [`schema/agents.template.md`](schema/agents.template.md)
