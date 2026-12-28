@@ -1180,6 +1180,32 @@ class PumpAndSaturationTest(ServiceTestBase):
         h.svc.request_shutdown()
         self.assertEqual(h.svc.drain(), [])
 
+    def test_bus_log_wakes_waiter_for_delivered_and_dropped_logs(self):
+        wake = threading.Event()
+        bus = EventBus(log_maxsize=1, wakeup=wake)
+        bus.log("第一行")
+        self.assertTrue(wake.is_set())
+        wake.clear()
+        bus.log("占满容量")
+        wake.clear()
+        bus.log("被丢弃的一行")
+        self.assertTrue(wake.is_set(), "丢弃计数也需要唤醒消费端补报")
+
+    def test_inbound_log_wakes_worker_without_polling(self):
+        h = self.make()
+        h.svc.drain(1000)
+        with mock.patch("core.service.WORKER_POLL", 5.0):
+            time.sleep(0.1)  # 让工作线程进入 5s 空闲等待
+            t0 = time.perf_counter()
+            h.manager.bus.log("wake-log-line")
+            events = self.drain_until(
+                h, lambda es: any(isinstance(e, Log) and e.text == "wake-log-line"
+                                  for e in es), 1.0)
+            elapsed = time.perf_counter() - t0
+        self.assertTrue(any(isinstance(e, Log) and e.text == "wake-log-line"
+                            for e in events))
+        self.assertLess(elapsed, 0.5, "日志入队应唤醒工作线程，而不是等轮询到期")
+
 
 class AdoptTest(ServiceTestBase):
     def test_adopt_updates_snapshot_and_logs(self):

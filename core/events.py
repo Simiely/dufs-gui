@@ -77,12 +77,14 @@ class EventBus:
             self._wakeup.set()
 
     def log(self, line: str) -> None:
-        """投递一行高频日志：满了直接丢弃并计数，绝不阻塞。"""
+        """投递一行高频日志：满了直接丢弃并计数，绝不阻塞；同时唤醒等待方。"""
         try:
             self._logs.put_nowait(line)
         except queue.Full:
             with self._lock:
                 self._dropped += 1
+        if self._wakeup is not None:
+            self._wakeup.set()
 
     def get_control_nowait(self):
         try:

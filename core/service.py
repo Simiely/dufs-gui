@@ -33,8 +33,9 @@ from .runtime import DufsRuntime
 START_WAIT = 8.0
 #: 停止健康探测线程的共享总预算：多个探测器并行等待，不按地址数叠加
 HEALTH_STOP_TIMEOUT = 0.5
-#: 工作线程空闲轮询间隔：及时转发高频日志、处理到期的退出/健康事件
-WORKER_POLL = 0.03
+#: 工作线程空闲等待上限：命令/控制事件/日志入队都会立即唤醒（Event.set），
+#: 这里只兜底顺带回收已退出的健康探测线程，不承担日志转发延迟
+WORKER_POLL = 0.25
 #: 单轮最多转发的高频日志行数，避免日志洪泛饿死命令处理
 LOG_FORWARD_MAX = 400
 
@@ -303,13 +304,15 @@ class Service:
         try:
             self._locate_runtime()
             while not self._worker_done:
+                # 先清唤醒标记再处理队列：处理期间到达的命令/事件/日志不会丢唤醒，
+                # 等待返回后立即可再处理，不依赖固定轮询间隔
+                self._wake.clear()
                 self._drain_inbound()
                 self._reap_health()
                 self._drain_commands()
                 if self._worker_done:
                     break
                 self._wake.wait(WORKER_POLL)
-                self._wake.clear()
         except Exception as e:  # noqa: BLE001 - 后台线程异常不能静默消失
             self._starting = False
             self._start_cfg = None
