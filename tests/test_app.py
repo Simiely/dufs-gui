@@ -57,6 +57,8 @@ class FakeService:
         self.stop_result = True
         self.adopt_calls: list[str] = []
         self.shutdown_calls = 0
+        self.rebind_calls: list[tuple] = []
+        self.rebind_result = True
 
     def snapshot(self) -> ServiceSnapshot:
         return self.snap
@@ -76,6 +78,10 @@ class FakeService:
     def request_stop(self):
         self.stop_calls += 1
         return self.stop_result
+
+    def request_rebind(self, cfg, labels=None):
+        self.rebind_calls.append((cfg, labels))
+        return self.rebind_result
 
     def request_adopt(self, path):
         self.adopt_calls.append(path)
@@ -280,7 +286,9 @@ class LayoutAndRenderTest(AppTestBase):
         self.assertEqual(str(gui.btn_stop.cget("state")), "normal")
         self.assertEqual(str(gui.btn_start.cget("state")), "disabled")
         for w in gui.config_widgets:
-            self.assertEqual(str(w.cget("state")), "disabled")
+            expected = "normal" if w is gui.btn_binds else "disabled"
+            self.assertEqual(str(w.cget("state")), expected,
+                             "运行中仅「查看网卡」保持可点，其余配置锁定")
 
     def test_failure_detail_and_clear(self):
         gui = self.make_gui()
@@ -806,6 +814,38 @@ class AdvancedDialogTest(AppTestBase):
         with mock.patch.object(self.appmod.dialogs, "select_binds") as sel:
             gui._open_binds()
             sel.assert_not_called()
+
+    def test_open_binds_running_requests_incremental_rebind(self):
+        gui = self.make_gui(saved={
+            "share_path": self.share, "port": 5123, "binds": ["127.0.0.1"]})
+        view = InstanceView(
+            bind="127.0.0.1", label="仅本机", url="http://127.0.0.1:5123/",
+            port=5123, status=InstanceStatus.RUNNING, status_text="运行中",
+            detail="", degraded=False)
+        self.fake.snap = make_snap(
+            status=ServiceStatus.RUNNING, status_text="运行中", level=Level.RUN,
+            running=True, busy=True, states=(view,),
+            running_urls=(view.url,))
+        gui._render()
+        self.assertEqual(str(gui.btn_binds.cget("state")), "normal",
+                         "运行中应允许打开网卡窗口")
+        items = fake_interfaces()
+        with mock.patch.object(
+                self.appmod.dialogs, "select_binds",
+                return_value=(["127.0.0.1", "10.0.0.5"], items)):
+            gui._open_binds()
+        self.assertEqual(len(self.fake.rebind_calls), 1)
+        cfg, labels = self.fake.rebind_calls[0]
+        self.assertEqual(cfg.effective_binds(), ["127.0.0.1", "10.0.0.5"])
+        self.assertEqual(labels.get("10.0.0.5"), "以太网")
+        self.assertIn("正在应用新的共享网卡配置", self.log_text(gui))
+        self.assertTrue(self.save_calls, "新网卡选择应立即保存到配置")
+        self.fake.rebind_result = False
+        with mock.patch.object(
+                self.appmod.dialogs, "select_binds",
+                return_value=(["10.0.0.5"], items)):
+            gui._open_binds()
+        self.assertIn("无法立即更新共享网卡", self.log_text(gui))
 
 
 @unittest.skipUnless(TK_AVAILABLE, "当前环境无法创建隐藏 Tk")

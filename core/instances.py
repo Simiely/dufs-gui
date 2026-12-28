@@ -331,6 +331,82 @@ class InstanceManager:
                     f"[{st.display}] 已不带皮肤启动成功（本次临时降级）"))
         return True
 
+    def add_binds(self, binary: str | os.PathLike,
+                  plans: list[LaunchPlan] | tuple[LaunchPlan, ...],
+                  labels: dict[str, str] | None = None,
+                  wait: float = DEFAULT_WAIT,
+                  probe: Callable[[int, str], bool] = port_in_use,
+                  cancel: threading.Event | None = None) -> str:
+        """运行中增量新增地址：只启动新增项，不影响其他地址的现有进程。
+
+        返回本次新增项的汇总文案（不抛异常）；取消时只清理本轮新增的进程。
+        """
+        labels = labels or {}
+        plans = list(plans)
+        if self._job is None and os.name == "nt":
+            self._job = _WinJob()
+        new_states = [
+            InstanceState(
+                bind=plan.bind,
+                label=labels.get(plan.bind, plan.bind),
+                url=plan.url,
+                port=plan.port,
+                plan=plan,
+            )
+            for plan in plans
+        ]
+        self.states.extend(new_states)
+        pending: list[InstanceState] = []
+        for st in new_states:
+            if cancel is not None and cancel.is_set():
+                return self._abort_add(new_states)
+            if not st.plan:
+                st.status, st.detail = InstanceStatus.FAILED, "缺少启动计划"
+                continue
+            if probe(st.port, st.plan.host_check):
+                st.status, st.detail = InstanceStatus.FAILED, f"端口 {st.port} 已被占用"
+                st.retry_skin = False
+                self.bus.emit(Log(f"[{st.display}] 端口 {st.port} 已被占用，跳过"))
+                continue
+            if self._spawn(st, binary):
+                pending.append(st)
+        if not self._wait_all(pending, wait, cancel):
+            return self._abort_add(new_states)
+        retry = [s for s in new_states if s.status is InstanceStatus.FAILED
+                 and s.plan and s.plan.fallback_args and s.retry_skin]
+        if retry and not self._retry_without_skin_batch(retry, binary, wait, cancel):
+            return self._abort_add(new_states)
+        results = [(s.bind, s.status is InstanceStatus.RUNNING, s.detail)
+                   for s in new_states]
+        self.last_summary = summarize_start_results(results)
+        return self.last_summary
+
+    def _abort_add(self, added: list[InstanceState]) -> str:
+        """取消增量新增：只停新增项并剔除它们的状态，保留原有地址。"""
+        procs = [s.process for s in added if s.process is not None]
+        self._stop_processes(procs)
+        for st in added:
+            st.process = None
+        self.states = [s for s in self.states if all(s is not x for x in added)]
+        self.last_summary = CANCELED_SUMMARY
+        return self.last_summary
+
+    def remove_binds(self, binds: set[str] | list[str] | tuple[str, ...],
+                     timeout: float = STOP_TIMEOUT) -> list[InstanceState]:
+        """运行中增量移除地址：只停止被移除项并删掉它们的状态。"""
+        wanted = set(binds)
+        removed = [s for s in self.states if s.bind in wanted]
+        if not removed:
+            return []
+        procs = [s.process for s in removed if s.process is not None]
+        self._stop_processes(procs, timeout=timeout)
+        for st in removed:
+            st.process = None
+            st.status = InstanceStatus.STOPPED
+            st.detail = ""
+        self.states = [s for s in self.states if s.bind not in wanted]
+        return removed
+
     def _stop_processes(self, processes: list[DufsProcess],
                         timeout: float = STOP_TIMEOUT) -> None:
         """向全部进程统一发信号，再共享一个 deadline 等待，避免 N×timeout。"""

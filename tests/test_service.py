@@ -126,6 +126,8 @@ class FakeManager:
         self.stop_delay = 0.0
         self.start_thread = ""
         self.stop_thread = ""
+        self.add_args = None
+        self.removed: list[list[str]] = []
         self._on_start = None
 
     @property
@@ -183,6 +185,30 @@ class FakeManager:
             if st.status is not InstanceStatus.IDLE:
                 st.status = InstanceStatus.STOPPED
             st.detail = ""
+
+    def add_binds(self, binary, plans, labels=None, wait=0.0, cancel=None):
+        self.add_args = (binary, plans, labels, wait)
+        added = []
+        for plan in plans:
+            st = InstanceState(
+                bind=plan.bind, label=(labels or {}).get(plan.bind, plan.bind),
+                url=plan.url, port=plan.port, status=InstanceStatus.RUNNING,
+                process=FakeProc(), plan=plan)
+            added.append(st)
+        self.states.extend(added)
+        return f"{len(added)} 个地址均已启动"
+
+    def remove_binds(self, binds, timeout=0.0):
+        wanted = set(binds)
+        self.removed.append(list(binds))
+        removed = [s for s in self.states if s.bind in wanted]
+        self.states = [s for s in self.states if s.bind not in wanted]
+        for st in removed:
+            if st.process is not None:
+                st.process.stop()
+                st.process = None
+            st.status = InstanceStatus.STOPPED
+        return removed
 
 
 class FakeMonitor:
@@ -1335,6 +1361,82 @@ class StopOrderTest(unittest.TestCase):
         mgr.stop()
         self.assertEqual(order, ["job", "proc-signal", "proc-finish"])
         self.assertIsNone(mgr._job)
+
+
+class RebindTest(ServiceTestBase):
+    def test_rebind_adds_and_removes_only_diff_binds(self):
+        h = self.make()
+        old_state = running_state("127.0.0.1", label="仅本机")
+        old_proc = old_state.process
+        self.start_running(
+            h, states=[old_state], binds=["127.0.0.1"], labels={"127.0.0.1": "仅本机"})
+        self.assertEqual(len(h.svc._healths), 1)
+        old_monitor = h.svc._healths[0][1]
+
+        cfg = self.cfg(bind="127.0.0.1", binds=["127.0.0.1", "10.0.0.5"])
+        mgr = h.manager
+        h.svc.drain(1000)
+        self.assertTrue(h.svc.request_rebind(
+            cfg, {"127.0.0.1": "仅本机", "10.0.0.5": "以太网"}))
+        events = self.drain_until(
+            h, lambda es: any(isinstance(e, StateChanged)
+                              and e.reason == "rebind" for e in es))
+        self.assertTrue(any(isinstance(e, StateChanged)
+                            and e.reason == "rebind" for e in events))
+        states = {s.bind: s for s in mgr.states}
+        self.assertEqual(set(states), {"127.0.0.1", "10.0.0.5"})
+        self.assertIs(states["127.0.0.1"], old_state)
+        self.assertIs(states["127.0.0.1"].process, old_proc)
+        self.assertFalse(old_proc.stopped, "原有地址进程不应被重启")
+        self.assertTrue(states["10.0.0.5"].running)
+        self.assertEqual(len(h.svc._healths), 2)
+        self.assertTrue(any("已新增共享网卡：以太网" in e.text
+                            for e in events if isinstance(e, Log)))
+        self.assertTrue(any("127.0.0.1" in text
+                            for text in (m.url for _, m in h.svc._healths)))
+        self.assertTrue(any("10.0.0.5" in text
+                            for text in (m.url for _, m in h.svc._healths)))
+
+        cfg2 = self.cfg(bind="10.0.0.5", binds=["10.0.0.5"])
+        h.svc.drain(1000)
+        self.assertTrue(h.svc.request_rebind(
+            cfg2, {"127.0.0.1": "仅本机", "10.0.0.5": "以太网"}))
+        events = self.drain_until(
+            h, lambda es: any(isinstance(e, StateChanged)
+                              and e.reason == "rebind" for e in es))
+        states = {s.bind: s for s in mgr.states}
+        self.assertEqual(set(states), {"10.0.0.5"})
+        self.assertTrue(old_proc.stopped)
+        self.assertTrue(old_monitor.stopped)
+        self.assertEqual([b for b, _ in h.svc._healths], ["10.0.0.5"])
+        self.assertTrue(any("已移除共享网卡：仅本机" in e.text
+                            for e in events if isinstance(e, Log)))
+        snap = h.svc.snapshot()
+        self.assertTrue(snap.running)
+        self.assertEqual(snap.running_urls, (states["10.0.0.5"].url,))
+
+    def test_rebind_rejects_when_idle_or_empty_binds(self):
+        h = self.make()
+        self.assertFalse(h.svc.request_rebind(self.cfg(), {}))
+        self.start_running(h)
+        self.assertFalse(h.svc.request_rebind(
+            self.cfg(binds=[], bind=""), {}))
+        events = self.drain_until(
+            h, lambda es: any(isinstance(e, Log)
+                              and "至少保留一个共享网卡" in e.text for e in es))
+        self.assertTrue(any("至少保留一个共享网卡" in e.text
+                            for e in events if isinstance(e, Log)))
+
+    def test_rebind_same_binds_is_noop(self):
+        h = self.make()
+        self.start_running(h)
+        self.assertTrue(h.svc.request_rebind(self.cfg(), {}))
+        events = self.drain_until(
+            h, lambda es: any(isinstance(e, Log)
+                              and "共享网卡未变化" in e.text for e in es))
+        self.assertTrue(any("共享网卡未变化" in e.text
+                            for e in events if isinstance(e, Log)))
+        self.assertEqual(h.manager.removed, [])
 
 
 if __name__ == "__main__":

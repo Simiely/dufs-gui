@@ -317,6 +317,66 @@ class InstanceManagerTest(unittest.TestCase):
         self.assertEqual(manager.running_states, [])
         self.assertTrue(all(not s.running for s in manager.states))
 
+    def test_add_and_remove_binds_incrementally(self):
+        fake = type("Fake", (FakeDufsProcess,), {"fail_binds": set()})
+        manager = self._manager(fake)
+        first = [p for p in self.group.plans if p.bind == "127.0.0.1"]
+        second = [p for p in self.group.plans if p.bind == "10.4.240.16"]
+        manager.start(sys.executable, first, self.labels,
+                      probe=lambda port, host: False)
+        old_process = manager.states[0].process
+
+        summary = manager.add_binds(
+            sys.executable, second, self.labels, probe=lambda port, host: False)
+        self.assertIn("1 个地址均已启动", summary)
+        self.assertEqual(len(manager.running_states), 2)
+        states = {s.bind: s for s in manager.states}
+        self.assertIs(states["127.0.0.1"].process, old_process)
+        self.assertTrue(old_process.running, "新增地址不应重启已有地址进程")
+        self.assertEqual(states["10.4.240.16"].label, "以太网")
+
+        removed = manager.remove_binds(["127.0.0.1"])
+        self.assertEqual([s.bind for s in removed], ["127.0.0.1"])
+        self.assertFalse(old_process.running)
+        self.assertFalse(states["127.0.0.1"].running)
+        self.assertEqual([s.bind for s in manager.states], ["10.4.240.16"])
+        self.assertEqual(len(manager.running_states), 1)
+
+    def test_add_bind_port_occupied_keeps_existing(self):
+        fake = type("Fake", (FakeDufsProcess,), {"fail_binds": set()})
+        manager = self._manager(fake)
+        first = [p for p in self.group.plans if p.bind == "127.0.0.1"]
+        second = [p for p in self.group.plans if p.bind == "10.4.240.16"]
+        manager.start(sys.executable, first, self.labels,
+                      probe=lambda port, host: False)
+        summary = manager.add_binds(
+            sys.executable, second, self.labels,
+            probe=lambda port, host: host == "10.4.240.16")
+        states = {s.bind: s for s in manager.states}
+        self.assertEqual(states["127.0.0.1"].status, InstanceStatus.RUNNING)
+        self.assertEqual(states["10.4.240.16"].status, InstanceStatus.FAILED)
+        self.assertIn("端口", states["10.4.240.16"].detail)
+        self.assertIsNone(states["10.4.240.16"].process)
+        self.assertIn("全部启动失败", summary)
+
+    def test_cancel_add_keeps_existing_states(self):
+        fake = type("Fake", (FakeDufsProcess,), {"fail_binds": set()})
+        manager = self._manager(fake)
+        first = [p for p in self.group.plans if p.bind == "127.0.0.1"]
+        second = [p for p in self.group.plans if p.bind == "10.4.240.16"]
+        manager.start(sys.executable, first, self.labels,
+                      probe=lambda port, host: False)
+        old_process = manager.states[0].process
+        cancel = threading.Event()
+        cancel.set()
+        summary = manager.add_binds(
+            sys.executable, second, self.labels, cancel=cancel,
+            probe=lambda port, host: False)
+        self.assertEqual(summary, "已取消启动")
+        self.assertEqual([s.bind for s in manager.states], ["127.0.0.1"])
+        self.assertIs(manager.states[0].process, old_process)
+        self.assertTrue(old_process.running)
+
     def test_stop_shares_one_deadline_across_processes(self):
         class SlowStopProc(FakeDufsProcess):
             def __init__(self, *args, **kwargs):

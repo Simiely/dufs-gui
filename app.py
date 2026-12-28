@@ -541,6 +541,15 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
                          or (snap.running and not self._pending_start)))
         self.btn_stop.configure(state="normal" if can_stop else "disabled")
         self._set_config_enabled(not busy)
+        # 运行中允许打开「查看网卡」增量增删共享网卡；启动/停止/异常时才锁定
+        can_edit_binds = not (snap.fatal or snap.starting or snap.stopping
+                              or self._pending_start or self._pending_stop
+                              or (snap.busy and not snap.running))
+        try:
+            self.btn_binds.configure(
+                state="normal" if can_edit_binds else "disabled")
+        except tk.TclError:
+            pass
         self._render_status_rows()
         self._sync_runtime(snap)
         self._update_detail_area()
@@ -690,8 +699,11 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
 
     def _open_binds(self) -> None:
         snap = self.service.snapshot()
-        if snap.busy or self._pending_start or self._pending_stop:
+        if (snap.fatal or snap.starting or snap.stopping
+                or (snap.busy and not snap.running)
+                or self._pending_start or self._pending_stop):
             return
+        was_running = snap.running
         before = [item.address for item in self.bindlist.items]
         result = dialogs.select_binds(
             self, list(self.bindlist.items), self.bindlist.selected(),
@@ -700,9 +712,18 @@ class PlainGui(MainLayoutMixin, AdvancedDialogMixin, tk.Tk):
             return
         chosen, items = result
         self._fill_binds(items, chosen)
+        effective = self.selected_binds()
         if [item.address for item in items] != before:
             self._log(f"网卡列表已刷新：{len(items)} 个地址")
-        self._log("共享网卡已更新：" + ("、".join(chosen) or "无"))
+        self._save()
+        if was_running:
+            if self.service.request_rebind(self.current_config(),
+                                          self._current_labels()):
+                self._log("正在应用新的共享网卡配置…")
+            else:
+                self._log("无法立即更新共享网卡，修改将在下次开启共享生效")
+        else:
+            self._log("共享网卡已更新：" + ("、".join(effective) or "无"))
 
     def _copy_one_url(self, url: str) -> None:
         self.clipboard_clear()

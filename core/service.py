@@ -126,6 +126,15 @@ class _AdoptCmd:
     cancel: threading.Event | None = None
 
 
+@dataclass(frozen=True)
+class _RebindCmd:
+    """运行中增量调整共享网卡：只增删差异地址，不重启仍在运行的地址。"""
+
+    cfg: ServerConfig
+    labels: dict[str, str]
+    cancel: threading.Event | None = None
+
+
 class Service:
     """无界面服务：dufs-service 工作线程是运行时与实例状态的唯一写者。"""
 
@@ -152,6 +161,10 @@ class Service:
         self._retiring: list[object] = []
         self._starting = False
         self._start_cfg: ServerConfig | None = None
+        #: 运行中实际生效的配置/启动配置/皮肤目录，供运行中增量新增网卡复用
+        self._active_cfg: ServerConfig | None = None
+        self._launch_cfg: ServerConfig | None = None
+        self._skin_dir: str = ""
         self._status = ServiceStatus.IDLE
         self._status_text = SERVICE_STATUS_TEXT[ServiceStatus.IDLE]
         self._level = Level.IDLE
@@ -257,6 +270,27 @@ class Service:
             with self._cancel_lock:
                 self._adopt_cancels.append(cancel)
             self._post(_AdoptCmd(str(path), cancel=cancel))
+
+    def request_rebind(self, cfg: ServerConfig,
+                       labels: dict[str, str] | None = None) -> bool:
+        """运行中调整共享网卡：界面线程只做校验与投递，实际增删在 worker 完成。"""
+        snap = self._snapshot
+        if snap.fatal or snap.starting or snap.stopping or not snap.running:
+            return False
+        if not cfg.effective_binds():
+            self._outbound.emit(Log(
+                "至少保留一个共享网卡；如需全部关闭请停止共享"))
+            return False
+        cancel = threading.Event()
+        with self._cancel_lock:
+            if self._current_cancel is not None:
+                return False
+            self._current_cancel = cancel
+        self._post(_RebindCmd(
+            cfg=replace(cfg, binds=list(cfg.binds)),
+            labels=dict(labels or {}),
+            cancel=cancel))
+        return True
 
     def request_shutdown(self) -> None:
         """关闭窗口时调用：先取消进行中的操作，再投递收尾命令。"""
@@ -367,6 +401,8 @@ class Service:
             self._do_stop()
         elif isinstance(cmd, _AdoptCmd):
             self._do_adopt(cmd)
+        elif isinstance(cmd, _RebindCmd):
+            self._do_rebind(cmd)
         elif isinstance(cmd, _ShutdownCmd):
             self._do_shutdown()
 
@@ -521,6 +557,9 @@ class Service:
         for plan in group.plans:
             self._log(f"[命令] {plan.bind}:{plan.port}  {plan.command}")
 
+        # 留存本次真正生效的启动配置与皮肤目录，运行中新增网卡时复用
+        self._launch_cfg = launch_cfg
+        self._skin_dir = skin_dir
         summary = self._manager.start(
             info.path, tuple(group.plans), cmd.labels, wait=self._wait,
             cancel=cancel)
@@ -533,6 +572,9 @@ class Service:
                       cancel: threading.Event | None = None) -> None:
         self._starting = False
         self._start_cfg = None
+        self._active_cfg = None
+        self._launch_cfg = None
+        self._skin_dir = ""
         self._clear_cancel(cancel)
         self._set_status(ServiceStatus.IDLE, Level.IDLE)
         if line:
@@ -549,6 +591,9 @@ class Service:
             pass
         self._starting = False
         self._start_cfg = None
+        self._active_cfg = None
+        self._launch_cfg = None
+        self._skin_dir = ""
         self._clear_cancel(cancel)
         self._set_status(ServiceStatus.IDLE, Level.IDLE)
         self._publish()
@@ -573,11 +618,15 @@ class Service:
         total = len(self._manager.states)
         if running == 0:
             self._set_status(ServiceStatus.FAILED, Level.ERR)
+            self._active_cfg = None
+            self._launch_cfg = None
+            self._skin_dir = ""
             self._log(self._manager.failures_text())
             self._publish()
             self._outbound.emit(StateChanged("start_failed"))
             self._outbound.emit(StartFinished(summary))
             return
+        self._active_cfg = cfg
 
         if running == total:
             self._set_status(ServiceStatus.RUNNING, Level.RUN)
@@ -599,6 +648,9 @@ class Service:
     def _do_stop(self) -> None:
         self._starting = False
         self._start_cfg = None
+        self._active_cfg = None
+        self._launch_cfg = None
+        self._skin_dir = ""
         self._downloads.set_config(None)
         self._set_status(ServiceStatus.STOPPING, Level.WARN)
         self._publish()
@@ -614,6 +666,9 @@ class Service:
     def _do_shutdown(self) -> None:
         self._starting = False
         self._start_cfg = None
+        self._active_cfg = None
+        self._launch_cfg = None
+        self._skin_dir = ""
         self._downloads.set_config(None)
         try:
             self._stop_health(wait=True)
@@ -639,15 +694,103 @@ class Service:
                 if cancel in self._adopt_cancels:
                     self._adopt_cancels.remove(cancel)
 
+    # ---------------- 运行中调整共享网卡 ----------------
+    def _do_rebind(self, cmd: _RebindCmd) -> None:
+        cancel = cmd.cancel
+        try:
+            if cancel is not None and cancel.is_set():
+                self._log("已取消更新共享网卡")
+                return
+            base_cfg = self._active_cfg
+            if base_cfg is None or not self._manager.running:
+                self._log("服务未运行，无法更新共享网卡")
+                return
+            desired = cmd.cfg.effective_binds()
+            current = [st.bind for st in self._manager.states]
+            removed = [b for b in current if b not in desired]
+            added = [b for b in desired if b not in current]
+            if not removed and not added:
+                self._log("共享网卡未变化")
+                return
+            if removed:
+                removed_states = self._manager.remove_binds(removed)
+                self._stop_health_binds(set(removed))
+                for st in removed_states:
+                    self._log(f"已移除共享网卡：{st.display}（{st.bind}）")
+            if added:
+                info = self._runtime.info
+                launch_cfg = self._launch_cfg or base_cfg
+                group = None
+                if info is not None:
+                    group = build_launch_plans(
+                        replace(launch_cfg, bind=added[0], binds=list(added)),
+                        binary=info.path, dufs_version=self._runtime.semver,
+                        skin_dir=self._skin_dir,
+                        skin_version=dufsbin.assets_version(),
+                        config_path=str(config_file()))
+                if info is None:
+                    self._outbound.emit(ErrorOccurred(
+                        "缺少 dufs", "没有找到 dufs 可执行文件，无法新增共享网卡。"))
+                elif group is not None and group.errors:
+                    self._outbound.emit(ErrorOccurred(
+                        "配置有误", "\n".join(group.errors)))
+                elif group is not None:
+                    if group.auth_log:
+                        self._log(group.auth_log)
+                    for line in group.skin_logs:
+                        self._log(line)
+                    for plan in group.plans:
+                        self._log(f"[命令] {plan.bind}:{plan.port}  {plan.command}")
+                    self._manager.add_binds(
+                        info.path, tuple(group.plans), cmd.labels,
+                        wait=self._wait, cancel=cancel)
+                    for st in self._manager.states:
+                        if st.bind not in added:
+                            continue
+                        if st.running:
+                            self._log(f"已新增共享网卡：{st.display} · {st.url}")
+                        else:
+                            self._log(f"新增共享网卡失败：{st.display}："
+                                      f"{st.detail or '未知原因'}")
+                    self._add_health_for(
+                        {st.bind for st in self._manager.states
+                         if st.bind in added and st.running},
+                        base_cfg)
+            self._active_cfg = replace(cmd.cfg, bind=desired[0],
+                                       binds=list(desired))
+            if self._launch_cfg is not None:
+                self._launch_cfg = replace(
+                    self._launch_cfg, bind=desired[0], binds=list(desired))
+            self._downloads.set_config(self._active_cfg)
+            running = len(self._manager.running_states)
+            total = len(self._manager.states)
+            if running == 0:
+                self._set_status(ServiceStatus.FAILED, Level.ERR)
+                self._log("没有正在运行的共享地址")
+            elif running == total:
+                self._set_status(ServiceStatus.RUNNING, Level.RUN)
+            else:
+                self._set_status(ServiceStatus.RUNNING, Level.WARN,
+                                 self._manager.status_text)
+            if self._manager.failed_states():
+                self._log(self._manager.failures_text())
+            self._publish()
+            self._outbound.emit(StateChanged("rebind"))
+        finally:
+            self._clear_cancel(cancel)
+
     # ---------------- 健康检查 ----------------
-    def _start_health(self, cfg: ServerConfig) -> None:
-        self._stop_health(wait=True)
+    def _add_health_for(self, binds: set[str], cfg: ServerConfig) -> None:
+        if not binds:
+            return
         # 启动时才加载 health（会拉入 http.client/ssl），保持冷启动导入轻量
         factory = self._health_factory
         if factory is None:
             from .health import HealthMonitor
             factory = HealthMonitor
         for st in self._manager.running_states:
+            if st.bind not in binds:
+                continue
             url = cfg.health_url(bind=st.bind)
             bind = st.bind
 
@@ -657,6 +800,31 @@ class Service:
             monitor = factory(lambda u=url: u, emit)
             monitor.start()
             self._healths.append((bind, monitor))
+
+    def _stop_health_binds(self, binds: set[str]) -> None:
+        """停止被移除地址对应的健康探测器，不阻塞工作线程。"""
+        keep = []
+        stopped = []
+        for bind, monitor in self._healths:
+            if bind in binds:
+                stopped.append(monitor)
+            else:
+                keep.append((bind, monitor))
+        self._healths = keep
+        for monitor in stopped:
+            try:
+                if hasattr(monitor, "request_stop"):
+                    monitor.request_stop()
+                else:
+                    monitor.stop(timeout=0.0)
+            except Exception:  # noqa: BLE001 - 单个探测器失败不影响其他
+                pass
+            self._retiring.append(monitor)
+
+    def _start_health(self, cfg: ServerConfig) -> None:
+        self._stop_health(wait=True)
+        self._add_health_for(
+            {st.bind for st in self._manager.running_states}, cfg)
         if self._healths:
             first = self._healths[0][1]
             self._log(f"健康检查：每 {first.interval:g}s HEAD 每个地址"
