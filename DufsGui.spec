@@ -21,6 +21,10 @@ import sys
 ROOT = os.path.abspath(SPECPATH)  # noqa: F821
 IS_WIN = os.name == "nt"
 
+# Tcl/Tk 数据裁剪规则（与 tools/tk_trim.py 共用，单测覆盖）
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+from tk_trim import trim_datas  # noqa: E402
+
 DEBUG = os.environ.get("DUFS_GUI_CONSOLE") == "1"
 COLLECT_TK = os.environ.get("DUFS_GUI_COLLECT_TK") == "1"
 MODE = os.environ.get("DUFS_GUI_MODE", "onefile").lower()
@@ -175,6 +179,14 @@ a = Analysis(  # noqa: F821
               "matplotlib", "pytest", "IPython"],
     noarchive=False,
 )
+# 裁剪 PyInstaller 收集的整套 Tcl/Tk 数据：去掉 tzdata、非中英文消息目录、
+# 非核心编码与测试包，保留 Tcl/Tk 核心脚本、中英文消息与中日韩/西文编码。
+# 实测数据文件 926 -> 101 个、约 4.1 MB -> 1.6 MB，隐藏 Tk 全链路冒烟通过。
+_before_datas = len(a.datas)
+a.datas, _tk_removed, _tk_removed_bytes = trim_datas(a.datas)
+print(f"[spec] Tcl/Tk 数据裁剪：移除 {_tk_removed} 个文件 / "
+      f"{_tk_removed_bytes / 1024:.0f} KB（数据项 {_before_datas} -> {len(a.datas)}）")
+
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)  # noqa: F821
 
 if ONEDIR:

@@ -65,6 +65,9 @@
   下载，PowerShell 等旧进程退出后替换当前 exe 与 `_internal`，失败回滚；UI 线程禁止网络/文件 I/O。
 - **发布兜底**：CI 的 build-check 与 release 固定 Python 3.12（Tk 8.6）；`--selftest` 在冻结态缺 `_tcl_data`/`_tk_data`
   必须输出 `SELFTEST-FAIL` 并非零退出，禁止只打印「缺失」仍返回 `SELFTEST-OK` 把无法启动的残包发出去。
+- **Tcl/Tk 数据裁剪**：规则唯一来源是 `tools/tk_trim.py`（`DufsGui.spec` 在 `Analysis` 后调用），去掉 tzdata、
+  非中英文消息目录、非核心编码与 tcltest；改规则必须同步单测，并用裁剪后的 `_tcl_data`/`_tk_data` 做隐藏 Tk 冒烟
+  （中文读写、`cp936` 文件往返、文件对话框脚本），不能只看 `--selftest`。
 
 ## 约定
 

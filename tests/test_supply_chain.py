@@ -19,6 +19,7 @@ sys.path.insert(0, str(TOOLS))
 import _integrity  # noqa: E402
 import fetch_dufs  # noqa: E402
 import fetch_skin  # noqa: E402
+import tk_trim  # noqa: E402
 
 PINNED = "v0.47.0"
 
@@ -174,6 +175,75 @@ class FetchDufsTest(unittest.TestCase):
             with self.assertRaises(SystemExit) as cm:
                 fetch_dufs.main()
             self.assertIn("拒绝下载", str(cm.exception))
+
+
+class TclTkTrimTest(unittest.TestCase):
+    def test_removes_tzdata_foreign_msgs_and_extra_encodings(self):
+        for dest in (
+            r"_tcl_data\tzdata\Asia\Shanghai",
+            "_tcl_data/tzdata/UTC",
+            "_tcl_data/msgs/fr.msg",
+            "_tcl_data/msgs/de.msg",
+            "_tcl_data/encoding/cp1250.enc",
+            "_tcl_data/encoding/jis0208.enc",
+            "_tk_data/msgs/de.msg",
+            "_tk_data/msgs/ru.msg",
+            "tcl8/8.4/platform-1.0.19.tm",
+            "tcl8/8.5/tcltest-2.5.8.tm",
+        ):
+            self.assertFalse(tk_trim.keep_tcl_tk_data(dest), dest)
+
+    def test_keeps_core_scripts_chinese_data_and_encodings(self):
+        for dest in (
+            "_tcl_data/init.tcl",
+            "_tcl_data/package.tcl",
+            "_tcl_data/tclIndex",
+            "_tcl_data/clock.tcl",
+            "_tcl_data/msgs/en.msg",
+            "_tcl_data/msgs/zh_cn.msg",
+            "_tcl_data/msgs/zh_tw.msg",
+            "_tcl_data/encoding/ascii.enc",
+            "_tcl_data/encoding/iso8859-1.enc",
+            "_tcl_data/encoding/cp1252.enc",
+            "_tcl_data/encoding/cp936.enc",
+            "_tcl_data/encoding/cp950.enc",
+            "_tcl_data/encoding/cp932.enc",
+            "_tcl_data/encoding/cp949.enc",
+            "_tk_data/tk.tcl",
+            "_tk_data/tclIndex",
+            "_tk_data/tkfbox.tcl",
+            "_tk_data/msgbox.tcl",
+            "_tk_data/ttk/ttk.tcl",
+            "_tk_data/images/logo64.gif",
+            "_tk_data/msgs/en.msg",
+            "_tk_data/msgs/zh_cn.msg",
+            "tcl8/8.5/msgcat-1.6.1.tm",
+            "tcl8/8.6/http-2.9.8.tm",
+        ):
+            self.assertTrue(tk_trim.keep_tcl_tk_data(dest), dest)
+
+    def test_trim_datas_preserves_unrelated_entries_and_counts_removed(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "x.enc"
+            src.write_bytes(b"12345")
+            datas = [
+                ("_tcl_data/encoding/cp936.enc", str(src), "DATA"),
+                ("_tcl_data/encoding/cp1250.enc", str(src), "DATA"),
+                ("_tcl_data/tzdata/Asia/Shanghai", str(src), "DATA"),
+                ("assets", str(Path(td) / "assets"), "DATA"),
+            ]
+            kept, removed, removed_bytes = tk_trim.trim_datas(datas)
+        self.assertEqual([item[0] for item in kept], [
+            "_tcl_data/encoding/cp936.enc", "assets"])
+        self.assertEqual(removed, 2)
+        self.assertEqual(removed_bytes, 10)
+
+    def test_spec_trims_tcl_tk_datas_before_building(self):
+        spec = (ROOT / "DufsGui.spec").read_text(encoding="utf-8")
+        self.assertIn("from tk_trim import trim_datas", spec)
+        self.assertIn("a.datas, _tk_removed, _tk_removed_bytes = trim_datas(a.datas)",
+                      spec)
+        self.assertLess(spec.index("trim_datas(a.datas)"), spec.index("pyz = PYZ"))
 
 
 class FetchSkinTest(unittest.TestCase):
