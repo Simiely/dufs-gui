@@ -74,7 +74,7 @@ tests/             标准库 unittest；tk_stub.py 提供无 tkinter 环境下�
   保存配置并销毁窗口，替换脚本等旧 PID 退出后换 exe/`_internal` 并观察 1.5s，失败回滚。
 - Windows CI：`.github/workflows/windows-ci.yml`
   - `unittest` job：`windows-latest`，矩阵 Python 3.9 / 3.12，只跑标准库 unittest
-  - `build-check` job：Python 3.14，安装 `requirements.txt` 锁定依赖 → 打包 onefile
+  - `build-check` job：Python 3.12（Tk 8.6），安装 `requirements.txt` 锁定依赖 → 打包 onefile
     → `--selftest` → 断言产物非空 → 生成并校验 BUILD-INFO/SHA256SUMS
   - runner 无交互桌面，故只跑 `--selftest`，不启动 GUI；CI 不发布
 

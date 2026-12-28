@@ -37,7 +37,7 @@
   `%LOCALAPPDATA%\DufsGui\bin\dufs.exe`
 - 默认勾选**第一块已连接网卡**；只有回环可用时才默认「仅本机 · 127.0.0.1」
 - 主窗按**最小可用尺寸 960×720** 打开，不记忆上次大小/位置
-- 发布包（外壳形态）首次启动解压 payload 到 `%LOCALAPPDATA%\DufsGui\payload\v<版本>\`；
+- 发布包（onedir：exe + `_internal`）解压即用，启动时不再解压；`build.bat` 默认产出的
   onefile 每次启动解压到 `%TEMP%\_MEI*`
 
 ## 主要能力
